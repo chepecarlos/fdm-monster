@@ -1,0 +1,65 @@
+# FDM Monster — unofficial fork build
+
+This is **not** the official FDM Monster image. It is [FDM Monster](https://github.com/fdm-monster/fdm-monster)
+plus a few improvements that are open as pull requests upstream, packaged so they can be tried
+while they are being reviewed. Once they are merged, please go back to the official
+`fdmmonster/fdm-monster` image.
+
+Source: server [chepecarlos/fdm-monster](https://github.com/chepecarlos/fdm-monster) and client
+[chepecarlos/fdm-monster-client-next](https://github.com/chepecarlos/fdm-monster-client-next), branch
+`fork/main`; every image version has a git tag with the same name in both repositories (e.g. `v2.1.1-fork.1`).
+License: AGPL-3.0, like FDM Monster.
+
+## What's included
+
+| Improvement | Upstream PR |
+|---|---|
+| File search matches the original file name; listing falls back to subfolders | [fdm-monster#5241](https://github.com/fdm-monster/fdm-monster/pull/5241) |
+| Filament colors per file, correct grams and types for multi-material (MMU) G-code | [fdm-monster#5648](https://github.com/fdm-monster/fdm-monster/pull/5648), [client-next#1986](https://github.com/fdm-monster/fdm-monster-client-next/pull/1986) |
+| Thumbnails for PrusaSlicer 2.6+ (`thumbnail_QOI`) | [fdm-monster#5649](https://github.com/fdm-monster/fdm-monster/pull/5649) |
+| Bulk delete in File Storage | [client-next#1985](https://github.com/fdm-monster/fdm-monster-client-next/pull/1985) |
+| UI translations (vue-i18n) + Spanish, language per user | [fdm-monster#5650](https://github.com/fdm-monster/fdm-monster/pull/5650), [client-next#1987](https://github.com/fdm-monster/fdm-monster-client-next/pull/1987) |
+| Virtual folders in File Storage (create, rename, move, upload into a folder) and a faster file list | Not yet proposed (continues the work in [#4860](https://github.com/fdm-monster/fdm-monster/issues/4860)) |
+
+## Usage
+
+Same as the official image, only the image name changes:
+
+```yaml
+services:
+  fdm-monster:
+    image: chepecarlos/fdm-monster:2.1.1-fork.1   # instead of fdmmonster/fdm-monster:2.1.1
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    volumes:
+      - fdm-monster-media:/app/media
+      - fdm-monster-database:/app/database
+
+volumes:
+  fdm-monster-media:
+  fdm-monster-database:
+```
+
+Available for `linux/amd64` and `linux/arm64`.
+
+After switching, re-analyze your files (the *analyze* button per file) to get colors, corrected
+filament usage and thumbnails for files uploaded before.
+
+Differences with the official image:
+
+- The client is baked into the image and copied to `media/client-dist` on every start. Don't use
+  *Settings → Software Upgrade* to install a client release: it would replace the fork's client with the
+  official one (restarting the container restores it).
+- pm2 stdout is not copied to `media/logs/pm2.log` (it grew without limits); the app's daily logs in
+  `media/logs/` and `pm2.error.log` are unchanged.
+
+## Going back to the official image
+
+1. Back up `media` and `database`.
+2. Switch the image back to `fdmmonster/fdm-monster:<version>`.
+3. Delete `media/client-dist`, so the official client is downloaded again.
+
+The database keeps one extra nullable column (`user.language`) and a migration entry; the official
+image ignores both. Folder markers (small `.json` files in `media/files/gcode/`) are not shown as files
+by the official image; files keep their folder in their metadata but appear in a single list.

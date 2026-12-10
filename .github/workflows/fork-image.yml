@@ -1,0 +1,110 @@
+name: Fork image (Docker Hub)
+
+# Unofficial image of this fork: builds this server together with the client fork
+# (chepecarlos/fdm-monster-client-next) for amd64 and arm64 and pushes it to Docker Hub.
+#
+# Release: tag both forks with the same name (e.g. v2.1.1-fork.1) and push the server
+# tag. The client is checked out at the tag with that same name.
+#
+# Needs the repository variable DOCKERHUB_USERNAME and the secret DOCKERHUB_TOKEN
+# (Docker Hub access token with Read & Write). The image is <DOCKERHUB_USERNAME>/fdm-monster.
+
+on:
+  push:
+    tags:
+      - 'v*-fork.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag present in both forks (e.g. v2.1.1-fork.1)'
+        required: true
+      latest:
+        description: 'Also tag the image as latest'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-image-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Build and push amd64 + arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      CLIENT_REPO: chepecarlos/fdm-monster-client-next
+    steps:
+      - name: Checkout server fork
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Checkout client fork
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.CLIENT_REPO }}
+          ref: ${{ env.TAG }}
+          path: client-src
+
+      - name: Build info
+        id: info
+        run: |
+          server=$(git rev-parse --short HEAD)
+          client=$(git -C client-src rev-parse --short HEAD)
+          echo "build_info=$TAG server=$server client=$client" >> "$GITHUB_OUTPUT"
+          # 'v2.1.1-fork.1' -> '2.1.1-fork.1'
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          latest='${{ github.event_name == 'push' || github.event.inputs.latest == 'true' }}'
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ vars.DOCKERHUB_USERNAME }}/fdm-monster
+          tags: |
+            type=raw,value=${{ steps.info.outputs.version }}
+            type=raw,value=latest,enable=${{ steps.info.outputs.latest }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.fork
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            BUILD_INFO=${{ steps.info.outputs.build_info }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+
+      - name: Summary
+        run: |
+          {
+            echo "### ${{ vars.DOCKERHUB_USERNAME }}/fdm-monster:${{ steps.info.outputs.version }}"
+            echo ""
+            echo "- Build: \`${{ steps.info.outputs.build_info }}\`"
+            echo "- Tags: \`$(echo '${{ steps.meta.outputs.tags }}' | tr '\n' ' ')\`"
+            echo "- Digest: \`${{ steps.build.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

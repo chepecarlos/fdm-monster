@@ -1,0 +1,58 @@
+# Unofficial FDM Monster image (fork chepecarlos): this server fork + the client fork
+# (fdm-monster-client-next) baked in. Build context: this repository with the client
+# fork checked out in ./client-src (see .github/workflows/fork-image.yml).
+#
+# The client and the server's JavaScript are the same for every architecture, so they
+# are built once on the build machine ($BUILDPLATFORM); only the production
+# dependencies (better-sqlite3 has native binaries) are installed per target platform.
+
+# --- Client (fdm-monster-client-next fork) ---
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS client
+WORKDIR /client
+COPY client-src/ ./
+RUN yarn install --immutable && yarn build
+
+# --- Server build ---
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS server
+WORKDIR /build
+# Vite+ requires system CA certificates to initialize its HTTP client.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+COPY .yarn/releases ./.yarn/releases
+COPY vite.config.ts tsconfig.json package.json yarn.lock .yarnrc.yml ./
+COPY packages ./packages
+RUN yarn install --immutable
+COPY src/ ./src/
+RUN yarn run build
+
+# --- Production ---
+FROM node:24-bookworm-slim AS production
+WORKDIR /app
+
+RUN apt update && apt install -y ca-certificates curl && \
+    apt clean && rm -rf /var/lib/apt/lists/*
+RUN yarn global add pm2
+
+COPY .yarn/releases ./.yarn/releases
+COPY vite.config.ts tsconfig.json package.json yarn.lock .yarnrc.yml ./
+RUN yarn workspaces focus --production
+
+COPY .env.template README.md LICENSE ./
+COPY --from=server /build/dist/ ./dist/
+
+# The server serves media/client-dist (the volume) before its own bundle and downloads
+# the official client when that folder has no recent enough version. The entrypoint
+# copies this client there on every start so the fork's client is always the one served.
+COPY --from=client /client/dist/ ./client-bundle/dist/
+COPY --from=client /client/package.json ./client-bundle/package.json
+
+ARG BUILD_INFO=unknown
+LABEL org.opencontainers.image.title="FDM Monster (unofficial fork build)"
+LABEL org.opencontainers.image.description="FDM Monster with the improvements of the chepecarlos forks: ${BUILD_INFO}"
+LABEL org.opencontainers.image.source="https://github.com/chepecarlos/fdm-monster"
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
+RUN echo "${BUILD_INFO}" > /app/BUILD_INFO
+
+COPY docker/entrypoint.fork.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+ENTRYPOINT ["bash", "/usr/local/bin/entrypoint.sh"]

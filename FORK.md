@@ -21,6 +21,7 @@ License: AGPL-3.0, like FDM Monster.
 | UI translations (vue-i18n) + Spanish, language per user | [fdm-monster#5650](https://github.com/fdm-monster/fdm-monster/pull/5650), [client-next#1987](https://github.com/fdm-monster/fdm-monster-client-next/pull/1987) |
 | File names with accents, `ñ` or non-Latin characters are no longer garbled on upload (`AraÃ±a` → `Araña`) | Pending |
 | Download button in File Storage (keeps the original file name) | Pending |
+| Print queue and Print Jobs page: thumbnails, filament colors and types, estimated time and grams; jobs not started from File Storage are matched to a stored file by name | Pending |
 | Virtual folders in File Storage (create, rename, move, upload into a folder) and a faster file list | Not yet proposed (continues the work in [#4860](https://github.com/fdm-monster/fdm-monster/issues/4860)) |
 
 ## Usage
@@ -30,7 +31,7 @@ Same as the official image, only the image name changes:
 ```yaml
 services:
   fdm-monster:
-    image: chepecarlos/fdm-monster:2.1.1-fork.2   # instead of fdmmonster/fdm-monster:2.1.1
+    image: chepecarlos/fdm-monster:2.1.1-fork.3   # instead of fdmmonster/fdm-monster:2.1.1
     restart: unless-stopped
     ports:
       - "4000:4000"

@@ -105,6 +105,8 @@ export class FileStorageService implements IFileStorageService {
   private cacheGeneration = 0;
   private filesCache: { fingerprint: string; files: StoredFileInfo[] } | null = null;
   private markersCache: { fingerprint: string; markers: VirtualDirectoryMarker[] } | null = null;
+  private static readonly FILE_NAME_INDEX_TTL_MS = 5 * 60 * 1000;
+  private fileNameIndex: { builtAt: number; ids: Promise<Map<string, string>> } | null = null;
 
   constructor(loggerFactory: ILoggerFactory, typeormService: TypeormService) {
     this.printJobRepository = typeormService.getDataSource().getRepository(PrintJob);
@@ -206,6 +208,7 @@ export class FileStorageService implements IFileStorageService {
 
     this.invalidateCaches();
     await unlink(filePath);
+    this.fileNameIndex = null;
 
     const metadataPath = filePath + ".json";
     try {
@@ -324,6 +327,59 @@ export class FileStorageService implements IFileStorageService {
     return null;
   }
 
+  /**
+   * Maps file names to stored files by their original name (the most recently modified file wins).
+   * Used to show thumbnails and colors for print jobs that were not started from File Storage.
+   */
+  async findFileIdsByOriginalName(fileNames: string[]): Promise<Map<string, string>> {
+    const index = await this.getFileNameIndex();
+    const result = new Map<string, string>();
+    for (const fileName of fileNames) {
+      const fileStorageId = index.get(fileName);
+      if (fileStorageId) result.set(fileName, fileStorageId);
+    }
+    return result;
+  }
+
+  private getFileNameIndex(): Promise<Map<string, string>> {
+    const now = Date.now();
+    if (!this.fileNameIndex || now - this.fileNameIndex.builtAt > FileStorageService.FILE_NAME_INDEX_TTL_MS) {
+      const ids = this.buildFileNameIndex();
+      this.fileNameIndex = { builtAt: now, ids };
+      ids.catch(() => {
+        this.fileNameIndex = null;
+      });
+    }
+    return this.fileNameIndex.ids;
+  }
+
+  private async buildFileNameIndex(): Promise<Map<string, string>> {
+    const newest = new Map<string, { fileStorageId: string; modifiedAt: number }>();
+    for (const subdir of this.STORAGE_SUBDIRS) {
+      const dirPath = join(this.storageBasePath, subdir);
+      let dirFiles: string[];
+      try {
+        dirFiles = await readdir(dirPath);
+      } catch {
+        continue;
+      }
+      for (const file of dirFiles) {
+        if (file.endsWith("_thumbnails") || file.endsWith(".json")) continue;
+        try {
+          const metadata = JSON.parse(await readFile(join(dirPath, file + ".json"), "utf8"));
+          const name = metadata?._originalFileName;
+          if (!name) continue;
+          const modifiedAt = (await stat(join(dirPath, file))).mtimeMs;
+          const current = newest.get(name);
+          if (!current || modifiedAt > current.modifiedAt) {
+            newest.set(name, { fileStorageId: path.parse(file).name, modifiedAt });
+          }
+        } catch {}
+      }
+    }
+    return new Map([...newest].map(([name, { fileStorageId }]) => [name, fileStorageId]));
+  }
+
   async saveMetadata(
     fileStorageId: string,
     metadata: any,
@@ -331,6 +387,7 @@ export class FileStorageService implements IFileStorageService {
     originalFileName?: string,
     thumbnailMetadata?: any[],
   ): Promise<void> {
+    this.fileNameIndex = null;
     const filePath = await this.findFilePath(fileStorageId);
     if (!filePath) {
       this.logger.warn(`Cannot save metadata - file ${fileStorageId} not found`);
@@ -511,6 +568,7 @@ export class FileStorageService implements IFileStorageService {
     this.cacheGeneration++;
     this.filesCache = null;
     this.markersCache = null;
+    this.fileNameIndex = null;
   }
 
   /**

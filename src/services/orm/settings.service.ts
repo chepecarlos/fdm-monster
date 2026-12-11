@@ -1,6 +1,7 @@
 import { Settings } from "@/entities";
 import {
   credentialSettingsKey,
+  filamentSettingKey,
   frontendSettingKey,
   getDefaultSettings,
   serverSettingsKey,
@@ -13,6 +14,7 @@ import type { ISettingsService } from "@/services/interfaces/settings.service.in
 import { z } from "zod";
 import {
   credentialCoreSettingUpdateSchema,
+  filamentSettingsUpdateSchema,
   frontendSettingsUpdateSchema,
   jwtSecretCredentialSettingUpdateSchema,
   serverSettingsUpdateSchema,
@@ -30,6 +32,7 @@ export class SettingsService extends BaseService(Settings, SettingsDto) implemen
       [frontendSettingKey]: entity[frontendSettingKey],
       [wizardSettingKey]: entity[wizardSettingKey],
       [timeoutSettingKey]: entity[timeoutSettingKey],
+      [filamentSettingKey]: entity[filamentSettingKey],
     };
   }
 
@@ -92,6 +95,14 @@ export class SettingsService extends BaseService(Settings, SettingsDto) implemen
     const validatedInput = await validateInput(update, timeoutSettingsUpdateSchema);
     const entity = await this.getOrCreate();
     entity[timeoutSettingKey] = validatedInput;
+    await this.update(entity.id, entity);
+    return entity;
+  }
+
+  async updateFilamentSettings(update: z.infer<typeof filamentSettingsUpdateSchema>) {
+    const validatedInput = await validateInput(update, filamentSettingsUpdateSchema);
+    const entity = await this.getOrCreate();
+    entity[filamentSettingKey] = validatedInput;
     await this.update(entity.id, entity);
     return entity;
   }

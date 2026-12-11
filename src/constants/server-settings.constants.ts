@@ -1,6 +1,7 @@
 import { AppConstants } from "@/server.constants";
 import {
   CredentialSettingsDto,
+  FilamentSettingsDto,
   FrontendSettingsDto,
   ServerSettingsDto,
   TimeoutSettingsDto,
@@ -52,6 +53,21 @@ export const getDefaultTimeout = (): TimeoutSettingsDto => ({
   apiUploadTimeout: 30000,
 });
 
+export const filamentSettingKey = "filament";
+export const getDefaultFilamentSettings = (): FilamentSettingsDto => ({
+  // When to show the filament dialog before a queued job is printed: "always", "warnings" (only when something
+  // does not match) or "never". A tool mapping that cannot be chosen automatically always shows the dialog.
+  reviewMode: "always",
+  // Largest "redmean" distance between two colors that still counts as the same filament color
+  colorTolerance: 150,
+  // Warn when a spool keeps less than the grams needed plus this margin
+  extraGrams: 0,
+  // Warn when the material of the loaded filament differs from the one the file was sliced for
+  checkMaterial: true,
+  // Do not allow printing while the filament check has warnings
+  blockOnWarnings: false,
+});
+
 export const getDefaultSettings = () => ({
   [serverSettingsKey]: getDefaultServerSettings(),
   [wizardSettingKey]: getDefaultWizardSettings(),
@@ -61,4 +77,5 @@ export const getDefaultSettings = () => ({
   },
   [frontendSettingKey]: getDefaultFrontendSettings(),
   [timeoutSettingKey]: getDefaultTimeout(),
+  [filamentSettingKey]: getDefaultFilamentSettings(),
 });

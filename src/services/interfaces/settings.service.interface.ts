@@ -1,6 +1,7 @@
 import type { SettingsDto } from "@/services/interfaces/settings.dto";
 import {
   credentialCoreSettingUpdateSchema,
+  filamentSettingsUpdateSchema,
   frontendSettingsUpdateSchema,
   jwtSecretCredentialSettingUpdateSchema,
   serverSettingsUpdateSchema,
@@ -27,6 +28,8 @@ export interface ISettingsService<Entity = Settings> {
   updateServerSettings(update: z.infer<typeof serverSettingsUpdateSchema>): Promise<Entity>;
 
   updateTimeoutSettings(update: z.infer<typeof timeoutSettingsUpdateSchema>): Promise<Entity>;
+
+  updateFilamentSettings(update: z.infer<typeof filamentSettingsUpdateSchema>): Promise<Entity>;
 
   updateSlicerApiKey(update: z.infer<typeof slicerApiKeyUpdateSchema>): Promise<Entity>;
 }

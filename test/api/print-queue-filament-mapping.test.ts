@@ -22,6 +22,7 @@ describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
     type: MoonrakerType as number,
     uploadFile: vi.fn().mockResolvedValue(undefined),
     getSnapmakerU1Filaments: vi.fn(),
+    getSettings: vi.fn(),
     startPrintWithFilamentMap: vi.fn().mockResolvedValue(undefined),
   };
 
@@ -94,6 +95,7 @@ describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.supported).toBe(true);
+    expect(res.body.mode).toBe("remap");
     expect(res.body.machineType).toBe("Snapmaker U1");
     expect(res.body.required).toEqual([{ tool: 2, color: "#FF0008", type: "PLA", grams: 1.16 }]);
     expect(res.body.loaded).toHaveLength(4);
@@ -117,11 +119,42 @@ describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
     expect(printerApi.getSnapmakerU1Filaments).not.toHaveBeenCalled();
   });
 
+  it("compares the file with the Spoolman spools of an OctoPrint printer", async () => {
+    const printer = await createTestPrinter(testRequest);
+    const job = await createJob(printer.id, "mk4.gcode");
+    printerApi.type = OctoprintType;
+    printerApi.getSettings.mockResolvedValue({
+      plugins: {
+        Spoolman: {
+          // Nothing listens there: the spool is listed as selected, without its details
+          spoolmanUrl: "http://127.0.0.1:9",
+          selectedSpoolIds: { "0": { spoolId: null }, "1": { spoolId: null }, "2": { spoolId: "181" } },
+        },
+      },
+    });
+
+    const res = await testRequest.get(`${baseRoute}/${printer.id}/filament-mapping/${job.id}`);
+    printerApi.type = MoonrakerType;
+
+    expect(res.status).toBe(200);
+    expect(res.body.supported).toBe(true);
+    expect(res.body.mode).toBe("check");
+    expect(res.body.loaded.map((t: any) => [t.head, t.loaded, t.spoolId])).toEqual([
+      [0, false, null],
+      [1, false, null],
+      [2, true, 181],
+    ]);
+    expect(res.body.required).toEqual([{ tool: 2, color: "#FF0008", type: "PLA", grams: 1.16 }]);
+    expect(res.body.suggested).toEqual([{ tool: 2, head: 2 }]);
+  });
+
   it("is not supported for other printers", async () => {
     const printer = await createTestPrinter(testRequest);
     const job = await createJob(printer.id, "other.gcode");
 
     printerApi.type = OctoprintType;
+    // OctoPrint without the Spoolman plugin
+    printerApi.getSettings.mockResolvedValue({ plugins: {} });
     const octoprint = await testRequest.get(`${baseRoute}/${printer.id}/filament-mapping/${job.id}`);
     expect(octoprint.body).toEqual({ supported: false });
 

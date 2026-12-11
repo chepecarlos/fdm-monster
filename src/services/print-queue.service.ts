@@ -15,7 +15,9 @@ import AdmZip from "adm-zip";
 import { threeMfHasGcode } from "@/utils/parsers/3mf.parser";
 import { BadRequestException, ConflictException, NotFoundException } from "@/exceptions/runtime.exceptions";
 import { PrinterEventsCache } from "@/state/printer-events.cache";
-import { MoonrakerType } from "@/services/printer-api.interface";
+import { MoonrakerType, OctoprintType } from "@/services/printer-api.interface";
+import type { OctoprintApi } from "@/services/octoprint.api";
+import { getSpoolmanToolFilaments } from "@/services/octoprint/spoolman-tools.util";
 import type { MoonrakerApi } from "@/services/moonraker.api";
 import { GCodeParser } from "@/utils/parsers/gcode.parser";
 import { extractFilamentSlots, type FilamentSlot } from "@/utils/parsers/filament-slots.util";
@@ -30,6 +32,8 @@ export type FilamentMappingDto =
   | { supported: false }
   | {
       supported: true;
+      /** "remap": the tool head of every filament can be chosen (Snapmaker U1). "check": only shown to compare (OctoPrint + Spoolman) */
+      mode: "remap" | "check";
       machineType: string;
       loaded: LoadedFilament[];
       required: FilamentSlot[];
@@ -395,6 +399,9 @@ export class PrintQueueService implements IPrintQueueService {
     await this.ensurePrintable(job);
 
     const printerApi = this.printerApiFactory.getById(printerId);
+    if (printerApi.type === OctoprintType) {
+      return this.getSpoolmanCheck(printerId, job);
+    }
     if (printerApi.type !== MoonrakerType) {
       return { supported: false };
     }
@@ -404,15 +411,11 @@ export class PrintQueueService implements IPrintQueueService {
       return { supported: false };
     }
 
-    let required: FilamentSlot[] = [];
-    if (job.fileStorageId && (job.fileFormat ?? "gcode") === "gcode") {
-      const filePath = this.fileStorageService.getFilePath(job.fileStorageId);
-      const parsed = await new GCodeParser().parse(filePath);
-      required = extractFilamentSlots(parsed.raw.metadata, parsed.raw.metadata.generated_by);
-    }
+    const required = await this.readRequiredFilaments(job);
 
     return {
       supported: true,
+      mode: "remap",
       machineType: u1.machineType,
       loaded: u1.loaded,
       required,
@@ -434,6 +437,46 @@ export class PrintQueueService implements IPrintQueueService {
       throw new BadRequestException(
         `${job.fileName} is a 3MF project without sliced G-code. Slice it and export the plate G-code (.gcode or .gcode.3mf) before printing`,
       );
+    }
+  }
+
+  private async readRequiredFilaments(job: PrintJob): Promise<FilamentSlot[]> {
+    if (!job.fileStorageId || (job.fileFormat ?? "gcode") !== "gcode") {
+      return [];
+    }
+    const filePath = this.fileStorageService.getFilePath(job.fileStorageId);
+    const parsed = await new GCodeParser().parse(filePath);
+    return extractFilamentSlots(parsed.raw.metadata, parsed.raw.metadata.generated_by);
+  }
+
+  /**
+   * OctoPrint with the Spoolman plugin: compare the filaments of the file with the spool selected for every
+   * tool. The tools cannot be remapped, so this never blocks a print: anything that fails just means
+   * "not supported" and the job is sent as usual.
+   */
+  private async getSpoolmanCheck(printerId: number, job: PrintJob): Promise<FilamentMappingDto> {
+    try {
+      const printerApi = this.printerApiFactory.getById(printerId) as OctoprintApi;
+      const loaded = await getSpoolmanToolFilaments(await printerApi.getSettings());
+      if (!loaded) {
+        return { supported: false };
+      }
+
+      const required = await this.readRequiredFilaments(job);
+      return {
+        supported: true,
+        mode: "check",
+        machineType: "OctoPrint + Spoolman",
+        loaded,
+        required,
+        suggested: required.map((slot) => ({
+          tool: slot.tool,
+          head: loaded.some((tool) => tool.head === slot.tool) ? slot.tool : null,
+        })),
+      };
+    } catch (error) {
+      this.logger.warn(`Could not read the Spoolman spools of printer ${printerId}: ${error}`);
+      return { supported: false };
     }
   }
 

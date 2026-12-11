@@ -11,9 +11,13 @@ import { PrinterSocketStore } from "@/state/printer-socket.store";
 import { SOCKET_STATE } from "@/shared/dtos/socket-state.type";
 import { API_STATE } from "@/shared/dtos/api-state.type";
 import { captureException } from "@sentry/node";
-import { ConflictException, NotFoundException } from "@/exceptions/runtime.exceptions";
+import AdmZip from "adm-zip";
+import { threeMfHasGcode } from "@/utils/parsers/3mf.parser";
+import { BadRequestException, ConflictException, NotFoundException } from "@/exceptions/runtime.exceptions";
 import { PrinterEventsCache } from "@/state/printer-events.cache";
-import { MoonrakerType } from "@/services/printer-api.interface";
+import { MoonrakerType, OctoprintType } from "@/services/printer-api.interface";
+import type { OctoprintApi } from "@/services/octoprint.api";
+import { getSpoolmanToolFilaments } from "@/services/octoprint/spoolman-tools.util";
 import type { MoonrakerApi } from "@/services/moonraker.api";
 import { GCodeParser } from "@/utils/parsers/gcode.parser";
 import { extractFilamentSlots, type FilamentSlot } from "@/utils/parsers/filament-slots.util";
@@ -28,6 +32,8 @@ export type FilamentMappingDto =
   | { supported: false }
   | {
       supported: true;
+      /** "remap": the tool head of every filament can be chosen (Snapmaker U1). "check": only shown to compare (OctoPrint + Spoolman) */
+      mode: "remap" | "check";
       machineType: string;
       loaded: LoadedFilament[];
       required: FilamentSlot[];
@@ -47,6 +53,8 @@ export interface QueuedJob {
 export interface IPrintQueueService {
   addToQueue(printerId: number, jobId: number, position?: number): Promise<void>;
 
+  addCopiesToQueue(printerId: number, jobId: number, count?: number): Promise<number[]>;
+
   removeFromQueue(jobId: number): Promise<void>;
 
   getQueue(printerId: number): Promise<QueuedJob[]>;
@@ -65,6 +73,8 @@ export interface IPrintQueueService {
 /**
  * Simplified service for managing print job queues per printer
  */
+export const MAX_QUEUE_COPIES = 50;
+
 export class PrintQueueService implements IPrintQueueService {
   printJobRepository: Repository<PrintJob>;
   printerRepository: Repository<Printer>;
@@ -166,6 +176,53 @@ export class PrintQueueService implements IPrintQueueService {
       jobId,
       position: job.queuePosition,
     });
+  }
+
+  /**
+   * Adds `count` copies of a job (same file and metadata) to a printer queue. When the job is queued on that printer
+   * the copies go right after it, otherwise at the end. Every copy is its own job, like queueing the file again.
+   *
+   * @returns the ids of the new jobs
+   */
+  async addCopiesToQueue(printerId: number, jobId: number, count = 1): Promise<number[]> {
+    if (!Number.isInteger(count) || count < 1 || count > MAX_QUEUE_COPIES) {
+      throw new BadRequestException(`Copies must be a whole number between 1 and ${MAX_QUEUE_COPIES}`);
+    }
+    const source = await this.printJobRepository.findOne({ where: { id: jobId } });
+    if (!source) {
+      throw new NotFoundException(`Print job ${jobId} not found`);
+    }
+    const printer = await this.printerRepository.findOne({ where: { id: printerId } });
+    if (!printer) {
+      throw new NotFoundException(`Printer ${printerId} not found`);
+    }
+
+    let position =
+      source.printerId === printerId && source.queuePosition !== null ? source.queuePosition + 1 : undefined;
+    const ids: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const copy = await this.printJobRepository.save(
+        this.printJobRepository.create({
+          printerId,
+          printerName: printer.name,
+          fileName: source.fileName,
+          fileFormat: source.fileFormat,
+          fileSize: source.fileSize,
+          fileHash: source.fileHash,
+          fileStorageId: source.fileStorageId,
+          metadata: source.metadata,
+          analysisState: source.analysisState,
+          analyzedAt: source.analyzedAt,
+          status: "PENDING",
+        }),
+      );
+      await this.addToQueue(printerId, copy.id, position);
+      if (position !== undefined) position++;
+      ids.push(copy.id);
+    }
+
+    this.logger.log(`Added ${count} copies of job ${jobId} to printer ${printerId} queue`);
+    return ids;
   }
 
   async removeFromQueue(jobId: number): Promise<void> {
@@ -339,8 +396,12 @@ export class PrintQueueService implements IPrintQueueService {
     if (!job) {
       throw new NotFoundException(`Print job ${jobId} not found`);
     }
+    await this.ensurePrintable(job);
 
     const printerApi = this.printerApiFactory.getById(printerId);
+    if (printerApi.type === OctoprintType) {
+      return this.getSpoolmanCheck(printerId, job);
+    }
     if (printerApi.type !== MoonrakerType) {
       return { supported: false };
     }
@@ -350,20 +411,73 @@ export class PrintQueueService implements IPrintQueueService {
       return { supported: false };
     }
 
-    let required: FilamentSlot[] = [];
-    if (job.fileStorageId && (job.fileFormat ?? "gcode") === "gcode") {
-      const filePath = this.fileStorageService.getFilePath(job.fileStorageId);
-      const parsed = await new GCodeParser().parse(filePath);
-      required = extractFilamentSlots(parsed.raw.metadata, parsed.raw.metadata.generated_by);
-    }
+    const required = await this.readRequiredFilaments(job);
 
     return {
       supported: true,
+      mode: "remap",
       machineType: u1.machineType,
       loaded: u1.loaded,
       required,
       suggested: suggestFilamentMap(required, u1.loaded),
     };
+  }
+
+  /**
+   * A project 3MF without sliced G-code cannot be printed by any printer type,
+   * so refuse it before the job is marked as printing.
+   */
+  private async ensurePrintable(job: PrintJob): Promise<void> {
+    if (job.fileFormat !== "3mf" || !job.fileStorageId) {
+      return;
+    }
+
+    const zip = new AdmZip(await this.fileStorageService.getFile(job.fileStorageId));
+    if (!threeMfHasGcode(zip)) {
+      throw new BadRequestException(
+        `${job.fileName} is a 3MF project without sliced G-code. Slice it and export the plate G-code (.gcode or .gcode.3mf) before printing`,
+      );
+    }
+  }
+
+  private async readRequiredFilaments(job: PrintJob): Promise<FilamentSlot[]> {
+    if (!job.fileStorageId || (job.fileFormat ?? "gcode") !== "gcode") {
+      return [];
+    }
+    const filePath = this.fileStorageService.getFilePath(job.fileStorageId);
+    const parsed = await new GCodeParser().parse(filePath);
+    return extractFilamentSlots(parsed.raw.metadata, parsed.raw.metadata.generated_by);
+  }
+
+  /**
+   * OctoPrint with the Spoolman plugin: compare the filaments of the file with the spool selected for every
+   * tool. The tools cannot be remapped, so this never blocks a print: anything that fails just means
+   * "not supported" and the job is sent as usual.
+   */
+  private async getSpoolmanCheck(printerId: number, job: PrintJob): Promise<FilamentMappingDto> {
+    try {
+      const printerApi = this.printerApiFactory.getById(printerId) as OctoprintApi;
+      const loaded = await getSpoolmanToolFilaments(await printerApi.getSettings());
+      if (!loaded) {
+        return { supported: false };
+      }
+
+      const required = await this.readRequiredFilaments(job);
+      return {
+        supported: true,
+        mode: "check",
+        machineType: "OctoPrint + Spoolman",
+        loaded,
+        required,
+        suggested: required.map((slot) => ({
+          tool: slot.tool,
+          head: loaded.some((tool) => tool.head === slot.tool) ? slot.tool : null,
+        })),
+      };
+    } catch (error) {
+      this.logger.warn(`Could not read the Spoolman spools of printer ${printerId}: ${error}`);
+      return { supported: false };
+    }
   }
 
   async submitToPrinter(printerId: number, jobId: number, filamentMap?: FilamentMapStartOptions): Promise<void> {
@@ -374,6 +488,7 @@ export class PrintQueueService implements IPrintQueueService {
     }
 
     this.ensurePrinterAssignment(job, printerId);
+    await this.ensurePrintable(job);
 
     if (await this.isPrinterBusy(printerId)) {
       throw new ConflictException(`Printer ${printerId} is already printing, wait until it finishes`);

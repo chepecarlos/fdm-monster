@@ -7,6 +7,8 @@ import { FileStorageService } from "@/services/file-storage.service";
 import { AppConstants } from "@/server.constants";
 import { asValue } from "awilix";
 import { Readable } from "node:stream";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 describe("PrintQueueController", () => {
   let testRequest: any;
@@ -31,6 +33,7 @@ describe("PrintQueueController", () => {
       getFilePath: vi.fn().mockReturnValue("/mock/path/file.gcode"),
       getFileSize: vi.fn().mockReturnValue(1024),
       readFile: vi.fn().mockReturnValue(Buffer.from("; mock gcode\nG28\n")),
+      getFile: vi.fn().mockResolvedValue(Buffer.from("; mock gcode\nG28\n")),
       readFileStream: vi.fn().mockReturnValue(Readable.from([Buffer.from("; test gcode\nG28\n")])),
       loadMetadata: vi
         .fn()
@@ -640,6 +643,68 @@ describe("PrintQueueController", () => {
     });
   });
 
+  describe("POST /print-queue/:printerId/copies/:jobId - Add copies", () => {
+    const createQueuedJob = async (printerId: number, name: string) => {
+      const job = await printJobService.createPendingJob(printerId, name, {
+        fileName: name,
+        fileFormat: "gcode",
+      } as any);
+      job.fileStorageId = "copies-file";
+      await printJobService.printJobRepository.save(job);
+      await printQueueService.addToQueue(printerId, job.id);
+      return job;
+    };
+
+    it("adds copies right after the queued job, with the same file", async () => {
+      const printer = await createTestPrinter(testRequest);
+      const first = await createQueuedJob(printer.id, "copies-a.gcode");
+      const last = await createQueuedJob(printer.id, "copies-b.gcode");
+
+      const res = await testRequest.post(`${baseRoute}/${printer.id}/copies/${first.id}`).send({ count: 2 });
+
+      expect(res.status).toBe(200);
+      expect(res.body.jobIds).toHaveLength(2);
+      const queue = await printQueueService.getQueue(printer.id);
+      expect(queue.map((j) => j.fileName)).toEqual([
+        "copies-a.gcode",
+        "copies-a.gcode",
+        "copies-a.gcode",
+        "copies-b.gcode",
+      ]);
+      expect(queue.map((j) => j.queuePosition)).toEqual([0, 1, 2, 3]);
+      const copy = await printJobService.printJobRepository.findOne({ where: { id: res.body.jobIds[0] } });
+      expect(copy?.fileStorageId).toBe("copies-file");
+      expect(copy?.status).toBe("QUEUED");
+      expect(last.id).not.toBe(copy?.id);
+    });
+
+    it("adds one copy by default and appends when the job is not queued on that printer", async () => {
+      const printer = await createTestPrinter(testRequest);
+      const other = await createTestPrinter(testRequest);
+      const job = await createQueuedJob(printer.id, "copies-other.gcode");
+
+      const res = await testRequest.post(`${baseRoute}/${other.id}/copies/${job.id}`);
+
+      expect(res.status).toBe(200);
+      const queue = await printQueueService.getQueue(other.id);
+      expect(queue.map((j) => j.fileName)).toEqual(["copies-other.gcode"]);
+      expect((await printQueueService.getQueue(printer.id)).length).toBe(1);
+    });
+
+    it("rejects an invalid number of copies and unknown jobs", async () => {
+      const printer = await createTestPrinter(testRequest);
+      const job = await createQueuedJob(printer.id, "copies-invalid.gcode");
+
+      expect((await testRequest.post(`${baseRoute}/${printer.id}/copies/${job.id}`).send({ count: 0 })).status).toBe(
+        400,
+      );
+      expect((await testRequest.post(`${baseRoute}/${printer.id}/copies/${job.id}`).send({ count: 51 })).status).toBe(
+        400,
+      );
+      expect((await testRequest.post(`${baseRoute}/${printer.id}/copies/999999`).send({ count: 1 })).status).toBe(404);
+    });
+  });
+
   describe("POST /print-queue/:printerId/submit/:jobId - Submit to Printer", () => {
     it("should submit job directly to printer", async () => {
       const printer = await createTestPrinter(testRequest);
@@ -683,6 +748,51 @@ describe("PrintQueueController", () => {
       expect(res.body.message).toContain("Job submitted to printer");
       expect(res.body.printerId).toBe(printer.id);
       expect(res.body.jobId).toBe(job.id);
+    });
+
+    it("should refuse a 3MF project without sliced G-code", async () => {
+      const printer = await createTestPrinter(testRequest);
+      const job = await printJobService.createPendingJob(printer.id, "project.3mf", {
+        fileName: "project.3mf",
+        fileFormat: "3mf",
+        isMultiPlate: true,
+        totalPlates: 2,
+        hasGcode: false,
+        gcodePrintTimeSeconds: null,
+        nozzleDiameterMm: null,
+        filamentDiameterMm: null,
+        filamentDensityGramsCm3: null,
+        filamentUsedMm: null,
+        filamentUsedCm3: null,
+        filamentUsedGrams: null,
+        totalFilamentUsedGrams: null,
+        layerHeight: null,
+        firstLayerHeight: null,
+        bedTemperature: null,
+        nozzleTemperature: null,
+        fillDensity: null,
+        filamentType: null,
+        printerModel: null,
+        slicerVersion: null,
+        maxLayerZ: null,
+        totalLayers: null,
+      });
+
+      vi.mocked(fileStorageService.getFile).mockResolvedValueOnce(
+        readFileSync(join(__dirname, "test-data", "bambu-2-plates.3mf")),
+      );
+      job.fileStorageId = "project-3mf-storage-id";
+      job.fileFormat = "3mf";
+      await printJobService.printJobRepository.save(job);
+
+      const res = await testRequest
+        .post(`${baseRoute}/${printer.id}/submit/${job.id}`)
+        .set("Accept", "application/json");
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain("without sliced G-code");
+      const unchanged = await printJobService.printJobRepository.findOneBy({ id: job.id });
+      expect(unchanged?.status).not.toBe("PRINTING");
     });
 
     it("should submit queued job and remove from queue", async () => {

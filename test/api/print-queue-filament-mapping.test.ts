@@ -5,7 +5,7 @@ import { PrintJobService } from "@/services/orm/print-job.service";
 import { AppConstants } from "@/server.constants";
 import { asValue } from "awilix";
 import { Readable } from "node:stream";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MoonrakerType, OctoprintType } from "@/services/printer-api.interface";
@@ -22,6 +22,7 @@ describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
     type: MoonrakerType as number,
     uploadFile: vi.fn().mockResolvedValue(undefined),
     getSnapmakerU1Filaments: vi.fn(),
+    getSettings: vi.fn(),
     startPrintWithFilamentMap: vi.fn().mockResolvedValue(undefined),
   };
 
@@ -47,6 +48,7 @@ describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
       getFileSize: vi.fn().mockReturnValue(100),
       readFileStream: vi.fn().mockImplementation(() => Readable.from([Buffer.from("G28\n")])),
       loadMetadata: vi.fn().mockResolvedValue(null),
+      getFile: vi.fn().mockResolvedValue(readFileSync(join(__dirname, "test-data", "bambu-2-plates.3mf"))),
     };
 
     const { request, container } = await setupTestApp(
@@ -93,9 +95,56 @@ describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.supported).toBe(true);
+    expect(res.body.mode).toBe("remap");
     expect(res.body.machineType).toBe("Snapmaker U1");
     expect(res.body.required).toEqual([{ tool: 2, color: "#FF0008", type: "PLA", grams: 1.16 }]);
     expect(res.body.loaded).toHaveLength(4);
+    expect(res.body.suggested).toEqual([{ tool: 2, head: 2 }]);
+  });
+
+  it("refuses a 3MF project without sliced G-code before asking the printer", async () => {
+    const printer = await createTestPrinter(testRequest);
+    const created = await printJobService.createPendingJob(printer.id, "project.3mf", {
+      fileName: "project.3mf",
+      fileFormat: "3mf",
+    } as any);
+    created.fileStorageId = "project-3mf";
+    const job = await printJobService.updateJob(created);
+    printerApi.getSnapmakerU1Filaments.mockClear();
+
+    const res = await testRequest.get(`${baseRoute}/${printer.id}/filament-mapping/${job.id}`);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain("without sliced G-code");
+    expect(printerApi.getSnapmakerU1Filaments).not.toHaveBeenCalled();
+  });
+
+  it("compares the file with the Spoolman spools of an OctoPrint printer", async () => {
+    const printer = await createTestPrinter(testRequest);
+    const job = await createJob(printer.id, "mk4.gcode");
+    printerApi.type = OctoprintType;
+    printerApi.getSettings.mockResolvedValue({
+      plugins: {
+        Spoolman: {
+          // Nothing listens there: the spool is listed as selected, without its details
+          spoolmanUrl: "http://127.0.0.1:9",
+          selectedSpoolIds: { "0": { spoolId: null }, "1": { spoolId: null }, "2": { spoolId: "181" } },
+        },
+      },
+    });
+
+    const res = await testRequest.get(`${baseRoute}/${printer.id}/filament-mapping/${job.id}`);
+    printerApi.type = MoonrakerType;
+
+    expect(res.status).toBe(200);
+    expect(res.body.supported).toBe(true);
+    expect(res.body.mode).toBe("check");
+    expect(res.body.loaded.map((t: any) => [t.head, t.loaded, t.spoolId])).toEqual([
+      [0, false, null],
+      [1, false, null],
+      [2, true, 181],
+    ]);
+    expect(res.body.required).toEqual([{ tool: 2, color: "#FF0008", type: "PLA", grams: 1.16 }]);
     expect(res.body.suggested).toEqual([{ tool: 2, head: 2 }]);
   });
 
@@ -104,6 +153,8 @@ describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
     const job = await createJob(printer.id, "other.gcode");
 
     printerApi.type = OctoprintType;
+    // OctoPrint without the Spoolman plugin
+    printerApi.getSettings.mockResolvedValue({ plugins: {} });
     const octoprint = await testRequest.get(`${baseRoute}/${printer.id}/filament-mapping/${job.id}`);
     expect(octoprint.body).toEqual({ supported: false });
 

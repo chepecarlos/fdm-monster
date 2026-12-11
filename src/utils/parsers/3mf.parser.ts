@@ -16,6 +16,15 @@ interface ThreeMFParseResult {
 }
 
 /**
+ * True when the 3MF contains sliced G-code (e.g. Metadata/plate_1.gcode).
+ * A project 3MF saved straight from the slicer (or downloaded from a model site)
+ * only has the 3D models and cannot be printed until it is sliced.
+ */
+export function threeMfHasGcode(zip: AdmZip): boolean {
+  return zip.getEntries().some((e) => !e.isDirectory && e.entryName.toLowerCase().endsWith(".gcode"));
+}
+
+/**
  * 3MF parser for extracting metadata from .3mf files
  * Supports both single and multi-plate 3MF files (Bambu Lab format)
  */
@@ -124,6 +133,7 @@ export class ThreeMFParser {
       fileSize: stats.size,
       isMultiPlate,
       totalPlates: plates.length || 1,
+      hasGcode: threeMfHasGcode(zip),
       gcodePrintTimeSeconds: topLevelPrintTime,
       nozzleDiameterMm: topLevelNozzleDiameter,
       filamentDiameterMm: topLevelFilamentDiameter,

@@ -17,6 +17,10 @@ export interface LoadedFilament {
   type: string | null;
   color: string | null;
   vendor: string | null;
+  /** Spoolman spool, only for printers whose filaments come from Spoolman (OctoPrint-Spoolman plugin) */
+  spoolId?: number | null;
+  name?: string | null;
+  remainingGrams?: number | null;
 }
 
 export interface FilamentMapEntry {

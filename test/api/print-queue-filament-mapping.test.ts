@@ -78,6 +78,7 @@ describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
         { head: 2, loaded: true, type: "PLA", color: "#E72F1D", vendor: "Generic" },
         { head: 3, loaded: true, type: "PLA", color: "#F4C032", vendor: "Generic" },
       ],
+      autoReplenish: { enabled: true, ignoreColor: true },
     });
   });
 
@@ -100,6 +101,7 @@ describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
     expect(res.body.required).toEqual([{ tool: 2, color: "#FF0008", type: "PLA", grams: 1.16 }]);
     expect(res.body.loaded).toHaveLength(4);
     expect(res.body.suggested).toEqual([{ tool: 2, head: 2 }]);
+    expect(res.body.autoReplenish).toEqual({ enabled: true, ignoreColor: true });
   });
 
   it("refuses a 3MF project without sliced G-code before asking the printer", async () => {

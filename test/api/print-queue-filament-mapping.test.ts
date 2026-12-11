@@ -5,7 +5,7 @@ import { PrintJobService } from "@/services/orm/print-job.service";
 import { AppConstants } from "@/server.constants";
 import { asValue } from "awilix";
 import { Readable } from "node:stream";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MoonrakerType, OctoprintType } from "@/services/printer-api.interface";
@@ -47,6 +47,7 @@ describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
       getFileSize: vi.fn().mockReturnValue(100),
       readFileStream: vi.fn().mockImplementation(() => Readable.from([Buffer.from("G28\n")])),
       loadMetadata: vi.fn().mockResolvedValue(null),
+      getFile: vi.fn().mockResolvedValue(readFileSync(join(__dirname, "test-data", "bambu-2-plates.3mf"))),
     };
 
     const { request, container } = await setupTestApp(
@@ -97,6 +98,23 @@ describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
     expect(res.body.required).toEqual([{ tool: 2, color: "#FF0008", type: "PLA", grams: 1.16 }]);
     expect(res.body.loaded).toHaveLength(4);
     expect(res.body.suggested).toEqual([{ tool: 2, head: 2 }]);
+  });
+
+  it("refuses a 3MF project without sliced G-code before asking the printer", async () => {
+    const printer = await createTestPrinter(testRequest);
+    const created = await printJobService.createPendingJob(printer.id, "project.3mf", {
+      fileName: "project.3mf",
+      fileFormat: "3mf",
+    } as any);
+    created.fileStorageId = "project-3mf";
+    const job = await printJobService.updateJob(created);
+    printerApi.getSnapmakerU1Filaments.mockClear();
+
+    const res = await testRequest.get(`${baseRoute}/${printer.id}/filament-mapping/${job.id}`);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain("without sliced G-code");
+    expect(printerApi.getSnapmakerU1Filaments).not.toHaveBeenCalled();
   });
 
   it("is not supported for other printers", async () => {

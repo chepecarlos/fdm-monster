@@ -380,7 +380,7 @@ export class PrintQueueController {
     try {
       res.send(await this.printQueueService.getFilamentMapping(printerId, jobId));
     } catch (error) {
-      if (error instanceof NotFoundException) throw error;
+      if (error instanceof NotFoundException || error instanceof BadRequestException) throw error;
       this.logger.error(`Failed to get filament mapping for job ${jobId} on printer ${printerId}: ${error}`);
       res.status(502).send({
         error: "Could not read the filaments loaded in the printer",
@@ -436,6 +436,10 @@ export class PrintQueueController {
     } catch (error) {
       if (error instanceof ConflictException) {
         res.status(409).send({ error: "Printer is busy", message: error.message });
+        return;
+      }
+      if (error instanceof BadRequestException) {
+        res.status(400).send({ error: "File is not printable", message: error.message });
         return;
       }
       this.logger.error(`Failed to submit job ${jobId} to printer ${printerId}: ${error}`);

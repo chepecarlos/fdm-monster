@@ -7,6 +7,8 @@ import { FileStorageService } from "@/services/file-storage.service";
 import { AppConstants } from "@/server.constants";
 import { asValue } from "awilix";
 import { Readable } from "node:stream";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 describe("PrintQueueController", () => {
   let testRequest: any;
@@ -31,6 +33,7 @@ describe("PrintQueueController", () => {
       getFilePath: vi.fn().mockReturnValue("/mock/path/file.gcode"),
       getFileSize: vi.fn().mockReturnValue(1024),
       readFile: vi.fn().mockReturnValue(Buffer.from("; mock gcode\nG28\n")),
+      getFile: vi.fn().mockResolvedValue(Buffer.from("; mock gcode\nG28\n")),
       readFileStream: vi.fn().mockReturnValue(Readable.from([Buffer.from("; test gcode\nG28\n")])),
     };
 
@@ -640,6 +643,51 @@ describe("PrintQueueController", () => {
       expect(res.body.message).toContain("Job submitted to printer");
       expect(res.body.printerId).toBe(printer.id);
       expect(res.body.jobId).toBe(job.id);
+    });
+
+    it("should refuse a 3MF project without sliced G-code", async () => {
+      const printer = await createTestPrinter(testRequest);
+      const job = await printJobService.createPendingJob(printer.id, "project.3mf", {
+        fileName: "project.3mf",
+        fileFormat: "3mf",
+        isMultiPlate: true,
+        totalPlates: 2,
+        hasGcode: false,
+        gcodePrintTimeSeconds: null,
+        nozzleDiameterMm: null,
+        filamentDiameterMm: null,
+        filamentDensityGramsCm3: null,
+        filamentUsedMm: null,
+        filamentUsedCm3: null,
+        filamentUsedGrams: null,
+        totalFilamentUsedGrams: null,
+        layerHeight: null,
+        firstLayerHeight: null,
+        bedTemperature: null,
+        nozzleTemperature: null,
+        fillDensity: null,
+        filamentType: null,
+        printerModel: null,
+        slicerVersion: null,
+        maxLayerZ: null,
+        totalLayers: null,
+      });
+
+      vi.mocked(fileStorageService.getFile).mockResolvedValueOnce(
+        readFileSync(join(__dirname, "test-data", "bambu-2-plates.3mf")),
+      );
+      job.fileStorageId = "project-3mf-storage-id";
+      job.fileFormat = "3mf";
+      await printJobService.printJobRepository.save(job);
+
+      const res = await testRequest
+        .post(`${baseRoute}/${printer.id}/submit/${job.id}`)
+        .set("Accept", "application/json");
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain("without sliced G-code");
+      const unchanged = await printJobService.printJobRepository.findOneBy({ id: job.id });
+      expect(unchanged?.status).not.toBe("PRINTING");
     });
 
     it("should submit queued job and remove from queue", async () => {

@@ -11,6 +11,9 @@ import { PrinterSocketStore } from "@/state/printer-socket.store";
 import { SOCKET_STATE } from "@/shared/dtos/socket-state.type";
 import { API_STATE } from "@/shared/dtos/api-state.type";
 import { captureException } from "@sentry/node";
+import AdmZip from "adm-zip";
+import { threeMfHasGcode } from "@/utils/parsers/3mf.parser";
+import { BadRequestException } from "@/exceptions/runtime.exceptions";
 
 export interface QueuedJob {
   id: number;
@@ -295,6 +298,23 @@ export class PrintQueueService implements IPrintQueueService {
       .execute();
   }
 
+  /**
+   * A project 3MF without sliced G-code cannot be printed by any printer type,
+   * so refuse it before the job is marked as printing.
+   */
+  private async ensurePrintable(job: PrintJob): Promise<void> {
+    if (job.fileFormat !== "3mf" || !job.fileStorageId) {
+      return;
+    }
+
+    const zip = new AdmZip(await this.fileStorageService.getFile(job.fileStorageId));
+    if (!threeMfHasGcode(zip)) {
+      throw new BadRequestException(
+        `${job.fileName} is a 3MF project without sliced G-code. Slice it and export the plate G-code (.gcode or .gcode.3mf) before printing`,
+      );
+    }
+  }
+
   async submitToPrinter(printerId: number, jobId: number): Promise<void> {
     const job = await this.printJobRepository.findOne({ where: { id: jobId } });
 
@@ -303,6 +323,7 @@ export class PrintQueueService implements IPrintQueueService {
     }
 
     this.ensurePrinterAssignment(job, printerId);
+    await this.ensurePrintable(job);
 
     const queuePosition = job.queuePosition;
     if (job.queuePosition !== null) {

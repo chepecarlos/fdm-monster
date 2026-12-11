@@ -88,6 +88,8 @@ export interface ThreeMFMetadata extends BaseMetadata {
   fileFormat: "3mf";
   isMultiPlate: boolean;
   totalPlates: number;
+  /** False for a project 3MF without sliced G-code, which printers cannot print */
+  hasGcode?: boolean;
   plateNumber?: number;
   sourceFile?: string;
   thumbnails?: NormalizedThumbnail[];

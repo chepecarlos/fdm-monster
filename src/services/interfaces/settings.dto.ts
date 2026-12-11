@@ -1,4 +1,5 @@
 import {
+  filamentSettingKey,
   frontendSettingKey,
   serverSettingsKey,
   timeoutSettingKey,
@@ -7,6 +8,7 @@ import {
 import { z } from "zod";
 import {
   credentialSettingSchema,
+  filamentSettingsUpdateSchema,
   frontendSettingsUpdateSchema,
   timeoutSettingsUpdateSchema,
   wizardUpdateSchema,
@@ -29,10 +31,13 @@ export type CredentialSettingsDto = z.infer<typeof credentialSettingSchema>;
 
 export type TimeoutSettingsDto = z.infer<typeof timeoutSettingsUpdateSchema>;
 
+export type FilamentSettingsDto = z.infer<typeof filamentSettingsUpdateSchema>;
+
 export class SettingsDto {
   [serverSettingsKey]: ServerSettingsDto;
   [wizardSettingKey]: WizardSettingsDto;
   [frontendSettingKey]: FrontendSettingsDto;
   // [credentialSettingsKey]: CredentialSettingsDto;
   [timeoutSettingKey]: TimeoutSettingsDto;
+  [filamentSettingKey]: FilamentSettingsDto;
 }

@@ -4,7 +4,9 @@ import { expectInvalidResponse, expectOkResponse } from "../extensions";
 import { AppConstants } from "@/server.constants";
 import {
   credentialSettingsKey,
+  filamentSettingKey,
   frontendSettingKey,
+  getDefaultFilamentSettings,
   getDefaultFrontendSettings,
   serverSettingsKey,
   timeoutSettingKey,
@@ -21,6 +23,7 @@ const sensitiveSettingsRoute = `${defaultRoute}/sensitive`;
 const credentialSettingsRoute = `${defaultRoute}/credential`;
 const experimentalMoonrakerSupport = `${defaultRoute}/experimental-moonraker-support`;
 const frontendSettingsRoute = `${defaultRoute}/frontend`;
+const filamentSettingsRoute = `${defaultRoute}/filament`;
 const sentryDiagnosticsRoute = `${defaultRoute}/sentry-diagnostics`;
 const slicerApiKeyRoute = `${defaultRoute}/slicer-api-key`;
 const regenerateSlicerApiKeyRoute = `${slicerApiKeyRoute}/regenerate`;
@@ -48,6 +51,7 @@ describe(SettingsController.name, () => {
       wizardVersion: AppConstants.currentWizardVersion,
     });
     expect(body[frontendSettingKey]).toMatchObject(getDefaultFrontendSettings());
+    expect(body[filamentSettingKey]).toEqual(getDefaultFilamentSettings());
     expect(body.connection).toMatchObject({
       clientIp: expect.any(String),
       version: expect.any(String),
@@ -94,6 +98,33 @@ describe(SettingsController.name, () => {
       [frontendSettingKey]: newFrontendSettings,
     });
     expectOkResponse(response);
+  });
+
+  it("should OK on PUT filament settings", async () => {
+    const newFilamentSettings = {
+      reviewMode: "warnings",
+      colorTolerance: 90,
+      extraGrams: 15,
+      checkMaterial: false,
+      blockOnWarnings: true,
+    };
+    const response = await request.put(filamentSettingsRoute).send(newFilamentSettings);
+    expectOkResponse(response);
+    expect(response.body[filamentSettingKey]).toEqual(newFilamentSettings);
+
+    const getResponse = await request.get(defaultRoute).send();
+    expect(getResponse.body[filamentSettingKey]).toEqual(newFilamentSettings);
+
+    await request.put(filamentSettingsRoute).send(getDefaultFilamentSettings());
+  });
+
+  it("should not accept invalid filament settings", async () => {
+    const response = await request.put(filamentSettingsRoute).send({
+      ...getDefaultFilamentSettings(),
+      reviewMode: "sometimes",
+      colorTolerance: -1,
+    });
+    expectInvalidResponse(response);
   });
 
   it("should OK on PUT credentials settings", async () => {

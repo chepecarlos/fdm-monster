@@ -1,5 +1,6 @@
 import {
   credentialSettingsKey,
+  filamentSettingKey,
   frontendSettingKey,
   serverSettingsKey,
   timeoutSettingKey,
@@ -51,5 +52,14 @@ export class Settings {
   [timeoutSettingKey]: {
     apiTimeout: number;
     apiUploadTimeout: number;
+  };
+
+  @Column({ type: "simple-json", nullable: false })
+  [filamentSettingKey]: {
+    reviewMode: "always" | "warnings" | "never";
+    colorTolerance: number;
+    extraGrams: number;
+    checkMaterial: boolean;
+    blockOnWarnings: boolean;
   };
 }

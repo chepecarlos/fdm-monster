@@ -1,7 +1,9 @@
 import {
   credentialSettingsKey,
+  filamentSettingKey,
   frontendSettingKey,
   getDefaultCredentialSettings,
+  getDefaultFilamentSettings,
   getDefaultFrontendSettings,
   getDefaultServerSettings,
   getDefaultTimeout,
@@ -68,6 +70,9 @@ export function migrateSettingsRuntime(knownSettings: Partial<Settings>): Settin
         entity[serverSettingsKey].sentryDiagnosticsEnabled ?? defaultServerSettings.sentryDiagnosticsEnabled,
     };
   }
+
+  // Settings stored before the filament settings existed have an empty object
+  entity[filamentSettingKey] = { ...getDefaultFilamentSettings(), ...entity[filamentSettingKey] };
 
   return entity as Settings;
 }

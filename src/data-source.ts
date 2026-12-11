@@ -29,6 +29,7 @@ import { AddPrintJob1767451444137 } from "@/migrations/1767451444137-AddPrintJob
 import { AddPrinterMaintenanceLog1767909428129 } from "@/migrations/1767909428129-AddPrinterMaintenanceLog";
 import { AddApiKey1778446203015 } from "@/migrations/1778446203015-AddApiKey";
 import { AddUserLanguage1796860800000 } from "@/migrations/1796860800000-AddUserLanguage";
+import { AddFilamentSettings1796947200000 } from "@/migrations/1796947200000-AddFilamentSettings";
 
 const databaseFilePath = getDatabaseFilePath();
 
@@ -72,6 +73,7 @@ export const AppDataSource = new DataSource({
     AddPrinterMaintenanceLog1767909428129,
     AddApiKey1778446203015,
     AddUserLanguage1796860800000,
+    AddFilamentSettings1796947200000,
   ],
   subscribers: [],
 });

@@ -1,6 +1,7 @@
 import { InternalServerException } from "@/exceptions/runtime.exceptions";
 import {
   credentialSettingsKey,
+  filamentSettingKey,
   frontendSettingKey,
   serverSettingsKey,
   timeoutSettingKey,
@@ -15,6 +16,7 @@ import type { ILoggerFactory } from "@/handlers/logger-factory";
 import { z } from "zod";
 import {
   credentialCoreSettingUpdateSchema,
+  filamentSettingsUpdateSchema,
   frontendSettingsUpdateSchema,
   serverSettingsUpdateSchema,
   timeoutSettingsUpdateSchema,
@@ -52,6 +54,7 @@ export class SettingsStore {
       [wizardSettingKey]: settings[wizardSettingKey],
       [frontendSettingKey]: settings[frontendSettingKey],
       [timeoutSettingKey]: settings[timeoutSettingKey],
+      [filamentSettingKey]: settings[filamentSettingKey],
     });
   }
 
@@ -191,6 +194,11 @@ export class SettingsStore {
 
   async updateTimeoutSettings(timeoutSettings: z.infer<typeof timeoutSettingsUpdateSchema>) {
     this.settings = await this.settingsService.updateTimeoutSettings(timeoutSettings);
+    return this.getSettings();
+  }
+
+  async updateFilamentSettings(filamentSettings: z.infer<typeof filamentSettingsUpdateSchema>) {
+    this.settings = await this.settingsService.updateFilamentSettings(filamentSettings);
     return this.getSettings();
   }
 

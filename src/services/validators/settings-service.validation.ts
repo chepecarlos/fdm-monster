@@ -23,6 +23,14 @@ export const frontendSettingsUpdateSchema = z.object({
   gridNameSortDirection: z.enum(["horizontal", "vertical"]).optional(),
 });
 
+export const filamentSettingsUpdateSchema = z.object({
+  reviewMode: z.enum(["always", "warnings", "never"]),
+  colorTolerance: z.number().int().min(0).max(800),
+  extraGrams: z.number().min(0).max(10000),
+  checkMaterial: z.boolean(),
+  blockOnWarnings: z.boolean(),
+});
+
 export const jwtSecretCredentialSettingUpdateSchema = z.object({
   jwtSecret: z.string().min(10),
 });

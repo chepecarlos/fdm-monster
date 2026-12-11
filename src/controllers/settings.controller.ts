@@ -5,6 +5,7 @@ import { ROLES } from "@/constants/authorization.constants";
 import { validateInput } from "@/handlers/validators";
 import {
   credentialCoreSettingUpdateSchema,
+  filamentSettingsUpdateSchema,
   frontendSettingsUpdateSchema,
   moonrakerSupportSchema,
   prusaLinkSupportSchema,
@@ -128,6 +129,15 @@ export class SettingsController {
   async updateFrontendSettings(req: Request, res: Response) {
     const validatedInput = await validateInput(req.body, frontendSettingsUpdateSchema);
     const result = await this.settingsStore.updateFrontendSettings(validatedInput);
+    res.send(result);
+  }
+
+  @PUT()
+  @route("/filament")
+  @before([authorizeRoles([ROLES.ADMIN])])
+  async updateFilamentSettings(req: Request, res: Response) {
+    const validatedInput = await validateInput(req.body, filamentSettingsUpdateSchema);
+    const result = await this.settingsStore.updateFilamentSettings(validatedInput);
     res.send(result);
   }
 

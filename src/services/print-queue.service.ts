@@ -21,6 +21,7 @@ import {
   suggestFilamentMap,
   type FilamentMapEntry,
   type FilamentMapStartOptions,
+  type AutoReplenishSettings,
   type LoadedFilament,
 } from "@/services/moonraker/snapmaker-u1.util";
 
@@ -32,6 +33,8 @@ export type FilamentMappingDto =
       loaded: LoadedFilament[];
       required: FilamentSlot[];
       suggested: FilamentMapEntry[];
+      /** U1 firmware runout handling: it may continue with another tool head of the same type */
+      autoReplenish?: AutoReplenishSettings | null;
     };
 
 export interface QueuedJob {
@@ -363,6 +366,7 @@ export class PrintQueueService implements IPrintQueueService {
       loaded: u1.loaded,
       required,
       suggested: suggestFilamentMap(required, u1.loaded),
+      autoReplenish: u1.autoReplenish ?? null,
     };
   }
 

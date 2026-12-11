@@ -1,4 +1,9 @@
-import { colorDistance, parsePrintTaskConfig, suggestFilamentMap } from "@/services/moonraker/snapmaker-u1.util";
+import {
+  colorDistance,
+  parseAutoReplenish,
+  parsePrintTaskConfig,
+  suggestFilamentMap,
+} from "@/services/moonraker/snapmaker-u1.util";
 import { extractFilamentSlots } from "@/utils/parsers/filament-slots.util";
 
 // print_task_config as read from a real U1 (firmware 2.1.2)
@@ -95,5 +100,15 @@ describe("snapmaker-u1.util", () => {
       { tool: 0, color: "#FF0000", type: "PLA", grams: null },
       { tool: 1, color: "#00FF00", type: "PETG", grams: null },
     ]);
+  });
+
+  it("reads the auto replenish settings", () => {
+    expect(parseAutoReplenish({ auto_replenish_filament: true, replenish_ignore_color: true })).toEqual({
+      enabled: true,
+      ignoreColor: true,
+    });
+    expect(parseAutoReplenish({ auto_replenish_filament: false })).toEqual({ enabled: false, ignoreColor: false });
+    expect(parseAutoReplenish(lihuaConfig)).toBeNull();
+    expect(parseAutoReplenish(null)).toBeNull();
   });
 });

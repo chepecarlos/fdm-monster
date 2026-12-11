@@ -21,11 +21,15 @@ License: AGPL-3.0, like FDM Monster.
 | UI translations (vue-i18n) + Spanish, language per user | [fdm-monster#5650](https://github.com/fdm-monster/fdm-monster/pull/5650), [client-next#1987](https://github.com/fdm-monster/fdm-monster-client-next/pull/1987) |
 | File names with accents, `ñ` or non-Latin characters are no longer garbled on upload (`AraÃ±a` → `Araña`) | [fdm-monster#5651](https://github.com/fdm-monster/fdm-monster/pull/5651) |
 | Download button in File Storage (keeps the original file name) | [fdm-monster#5652](https://github.com/fdm-monster/fdm-monster/pull/5652), [client-next#1988](https://github.com/fdm-monster/fdm-monster-client-next/pull/1988) |
-| Print queue and Print Jobs page: thumbnails, filament colors and types, estimated time and grams; jobs not started from File Storage are matched to a stored file by name | Pending |
-| Snapmaker U1: choose the tool head of every filament before printing from the queue (suggested by material and color, sent with the U1 tool map) | Pending |
-| Submitting from the queue is refused while the printer is printing; the U1 job is never sent without its tool map | Pending |
-| Moonraker printers are only shown as disconnected after 3 failed status queries in a row (the U1 stops answering during its start calibration) | Pending |
-| Virtual folders in File Storage (create, rename, move, upload into a folder) and a faster file list | Not yet proposed (continues the work in [#4860](https://github.com/fdm-monster/fdm-monster/issues/4860)) |
+| Print queue and Print Jobs page: thumbnails, filament colors and types, estimated time and grams; jobs not started from File Storage are matched to a stored file by name | [fdm-monster#5656](https://github.com/fdm-monster/fdm-monster/pull/5656), [client-next#1990](https://github.com/fdm-monster/fdm-monster-client-next/pull/1990) |
+| Snapmaker U1: choose the tool head of every filament before printing from the queue (suggested by material and color, sent with the U1 tool map) | [fdm-monster#5657](https://github.com/fdm-monster/fdm-monster/pull/5657), [client-next#1991](https://github.com/fdm-monster/fdm-monster-client-next/pull/1991) |
+| Submitting from the queue is refused while the printer is printing; the U1 job is never sent without its tool map | [fdm-monster#5654](https://github.com/fdm-monster/fdm-monster/pull/5654) |
+| Moonraker printers are only shown as disconnected after 3 failed status queries in a row (the U1 stops answering during its start calibration) | [fdm-monster#5653](https://github.com/fdm-monster/fdm-monster/pull/5653) |
+| Virtual folders in File Storage (create, rename, move, upload into a folder) and a faster file list | [fdm-monster#5655](https://github.com/fdm-monster/fdm-monster/pull/5655), [client-next#1989](https://github.com/fdm-monster/fdm-monster-client-next/pull/1989) (continues [#4860](https://github.com/fdm-monster/fdm-monster/issues/4860)) |
+| Copies of a queued job: "Add a copy" button in the queue and a copies field when queueing a file | [fdm-monster#5658](https://github.com/fdm-monster/fdm-monster/pull/5658), [client-next#1992](https://github.com/fdm-monster/fdm-monster-client-next/pull/1992) |
+| 3MF projects without sliced G-code are flagged in File Storage ("Not sliced") and refused when printing, with a clear message | Pending |
+| OctoPrint printers with the OctoPrint-Spoolman plugin: before printing from the queue, the filaments of the file are compared with the spool selected in every tool (missing spool, other material or color, not enough filament left). Only a check, the file is never changed | Pending |
+| File Storage shows the slicer a file comes from (PrusaSlicer, Snapmaker Orca, OrcaSlicer, ...) with its version, instead of the OctoPrint logo for every G-code | Pending |
 
 ## Usage
 
@@ -34,7 +38,7 @@ Same as the official image, only the image name changes:
 ```yaml
 services:
   fdm-monster:
-    image: chepecarlos/fdm-monster:2.1.1-fork.4   # instead of fdmmonster/fdm-monster:2.1.1
+    image: chepecarlos/fdm-monster:2.1.1-fork.5   # instead of fdmmonster/fdm-monster:2.1.1
     restart: unless-stopped
     ports:
       - "4000:4000"

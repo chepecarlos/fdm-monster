@@ -276,6 +276,28 @@ G1 X20 Y20 E5 F1500
       expect(res.body._fdmMonster.analyzed).toBeDefined();
     });
 
+    it("should place the file in the folder sent in the path field (PrusaSlicer)", async () => {
+      const updateSpy = vi.spyOn(fileStorageService, "updateFileMetadata").mockResolvedValue();
+      const res = await uploadFile("folder-print.gcode", SIMPLE_GCODE, { path: "/CuadroPadre/Soportes/" });
+
+      expect(res.status).toBe(201);
+      expect(res.body.files.local.path).toBe("CuadroPadre/Soportes/folder-print.gcode");
+      expect(updateSpy).toHaveBeenCalledWith(res.body._fdmMonster.fileStorageId, { path: "CuadroPadre/Soportes" });
+      updateSpy.mockRestore();
+    });
+
+    it("should keep the file in the root when the path field is empty or not allowed", async () => {
+      const updateSpy = vi.spyOn(fileStorageService, "updateFileMetadata").mockResolvedValue();
+      const res = await uploadFile("root-print.gcode", SIMPLE_GCODE, { path: "" });
+      const res2 = await uploadFile("escape-print.gcode", SIMPLE_GCODE, { path: "../outside" });
+
+      expect(res.status).toBe(201);
+      expect(res2.status).toBe(201);
+      expect(res2.body.files.local.path).toBe("escape-print.gcode");
+      expect(updateSpy).not.toHaveBeenCalled();
+      updateSpy.mockRestore();
+    });
+
     it("should handle file upload with original filename preservation", async () => {
       const originalFilename = "my-special-print-file.gcode";
       const res = await uploadFile(originalFilename, SIMPLE_GCODE);

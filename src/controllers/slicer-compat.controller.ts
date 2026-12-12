@@ -7,6 +7,7 @@ import type { ILoggerFactory } from "@/handlers/logger-factory";
 import { LoggerService } from "@/handlers/logger";
 import { AppConstants } from "@/server.constants";
 import { slicerApiKeyAuth } from "@/middleware/slicer-api-key.middleware";
+import { normalizeSlicerUploadPath } from "@/services/virtual-directory.utils";
 
 /**
  * OctoPrint-compatible API for PrusaSlicer and other slicer integration
@@ -101,6 +102,16 @@ export class SlicerCompatController {
         this.logger.error(`Failed to analyze uploaded file: ${analysisError}`);
       }
 
+      // PrusaSlicer sends the folder typed before the file name ("Folder/file.gcode") in the "path" field
+      const folder = normalizeSlicerUploadPath(req.body?.path);
+      if (folder) {
+        try {
+          await this.fileStorageService.updateFileMetadata(fileStorageId, { path: folder });
+        } catch (folderError) {
+          this.logger.error(`Could not place uploaded file in folder "${folder}": ${folderError}`);
+        }
+      }
+
       try {
         this.multerService.clearUploadedFile(file);
       } catch (e) {
@@ -112,6 +123,7 @@ export class SlicerCompatController {
         files: {
           local: {
             name: file.originalname,
+            path: folder ? `${folder}/${file.originalname}` : file.originalname,
             origin: "local",
             refs: {
               resource: `/api/files/local/${fileStorageId}`,

@@ -23,6 +23,15 @@ export interface LoadedFilament {
   remainingGrams?: number | null;
 }
 
+/**
+ * Firmware filament runout handling of the U1: when a tool head runs out it continues with another loaded
+ * head of the same filament type, even with another color when `ignoreColor` is set.
+ */
+export interface AutoReplenishSettings {
+  enabled: boolean;
+  ignoreColor: boolean;
+}
+
 export interface FilamentMapEntry {
   tool: number;
   head: number | null;
@@ -59,6 +68,20 @@ export function parsePrintTaskConfig(config: Record<string, any> | null | undefi
     });
   }
   return heads;
+}
+
+/**
+ * Auto replenish settings from the U1 `print_task_config` printer object
+ * (`auto_replenish_filament`, `replenish_ignore_color`), or null when the firmware does not report them.
+ */
+export function parseAutoReplenish(config: Record<string, any> | null | undefined): AutoReplenishSettings | null {
+  if (typeof config?.auto_replenish_filament !== "boolean") {
+    return null;
+  }
+  return {
+    enabled: config.auto_replenish_filament,
+    ignoreColor: config.replenish_ignore_color === true,
+  };
 }
 
 function rgb(color: string): [number, number, number] {

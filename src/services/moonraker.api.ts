@@ -1,6 +1,8 @@
 import {
+  AutoReplenishSettings,
   FilamentMapStartOptions,
   LoadedFilament,
+  parseAutoReplenish,
   parsePrintTaskConfig,
   SNAPMAKER_U1_MACHINE_TYPE,
 } from "@/services/moonraker/snapmaker-u1.util";
@@ -89,7 +91,11 @@ export class MoonrakerApi implements IPrinterApi {
   /**
    * Loaded filaments of a Snapmaker U1, or null when the printer is not a U1.
    */
-  async getSnapmakerU1Filaments(): Promise<{ machineType: string; loaded: LoadedFilament[] } | null> {
+  async getSnapmakerU1Filaments(): Promise<{
+    machineType: string;
+    loaded: LoadedFilament[];
+    autoReplenish: AutoReplenishSettings | null;
+  } | null> {
     const systemInfo = await this.client.getMachineSystemInfo(this.login);
     const machineType: string | undefined = (systemInfo.data?.result?.system_info as any)?.product_info?.machine_type;
     if (!machineType || !SNAPMAKER_U1_MACHINE_TYPE.test(machineType)) {
@@ -97,7 +103,12 @@ export class MoonrakerApi implements IPrinterApi {
     }
 
     const config = await this.client.getPrintTaskConfig(this.login);
-    return { machineType, loaded: parsePrintTaskConfig(config.data?.result?.status?.print_task_config) };
+    const printTaskConfig = config.data?.result?.status?.print_task_config;
+    return {
+      machineType,
+      loaded: parsePrintTaskConfig(printTaskConfig),
+      autoReplenish: parseAutoReplenish(printTaskConfig),
+    };
   }
 
   /**

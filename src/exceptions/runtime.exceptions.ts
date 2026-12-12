@@ -53,6 +53,17 @@ export class ConflictException extends Error {
   }
 }
 
+/** The printer cannot take a print now (OctoPrint not connected to the printer, Klipper not ready, no answer) */
+export class PrinterNotReadyException extends Error {
+  constructor(
+    message: string,
+    readonly state: string,
+  ) {
+    super(message);
+    this.name = PrinterNotReadyException.name;
+  }
+}
+
 export class NotFoundException extends Error {
   path?: string;
 

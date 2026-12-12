@@ -5,7 +5,7 @@ import { Floor } from "@/entities/floor.entity";
 import { FloorPosition } from "@/entities/floor-position.entity";
 import { Printer } from "@/entities/printer.entity";
 import { Settings } from "@/entities/settings.entity";
-import { PrintJob, RefreshToken, User, PrinterMaintenanceLog, ApiKey } from "@/entities";
+import { PrintJob, RefreshToken, User, PrinterMaintenanceLog, ApiKey, Notification } from "@/entities";
 import { CameraStream } from "@/entities/camera-stream.entity";
 import { Role } from "@/entities/role.entity";
 import { UserRole } from "@/entities/user-role.entity";
@@ -30,6 +30,7 @@ import { AddPrinterMaintenanceLog1767909428129 } from "@/migrations/176790942812
 import { AddApiKey1778446203015 } from "@/migrations/1778446203015-AddApiKey";
 import { AddUserLanguage1796860800000 } from "@/migrations/1796860800000-AddUserLanguage";
 import { AddFilamentSettings1796947200000 } from "@/migrations/1796947200000-AddFilamentSettings";
+import { AddNotification1797033600000 } from "@/migrations/1797033600000-AddNotification";
 
 const databaseFilePath = getDatabaseFilePath();
 
@@ -53,6 +54,7 @@ export const AppDataSource = new DataSource({
     PrintJob,
     PrinterMaintenanceLog,
     ApiKey,
+    Notification,
   ],
   migrations: [
     InitSqlite1706829146617,
@@ -74,6 +76,7 @@ export const AppDataSource = new DataSource({
     AddApiKey1778446203015,
     AddUserLanguage1796860800000,
     AddFilamentSettings1796947200000,
+    AddNotification1797033600000,
   ],
   subscribers: [],
 });

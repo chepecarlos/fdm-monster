@@ -55,6 +55,8 @@ describe("PrintQueueController", () => {
     testRequest = request;
     printJobService = container.resolve<PrintJobService>(DITokens.printJobService);
     printQueueService = container.resolve<PrintQueueService>(DITokens.printQueueService);
+    // The test printers are disabled: skip the "printer not ready" check (tested in print-queue-submit-failure.test.ts)
+    vi.spyOn(printQueueService, "getPrinterNotReadyReason").mockResolvedValue(null);
     fileStorageService = container.resolve<FileStorageService>(DITokens.fileStorageService);
   });
 

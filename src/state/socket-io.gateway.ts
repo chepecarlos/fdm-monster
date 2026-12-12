@@ -86,4 +86,6 @@ export class SocketIoGateway {
 
 export const IO_MESSAGES = {
   Update: "update",
+  Notification: "notification",
+  NotificationsChanged: "notifications-changed",
 };

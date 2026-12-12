@@ -614,9 +614,107 @@ export class PrintQueueService implements IPrintQueueService {
         }
       }
     } catch (error) {
+      if (isUploadTimeout(error) && fileStorageId) {
+        const recovered = await this.recoverTimedOutUpload(printerId, fileName, fileStorageId, filamentMap).catch(
+          (recoveryError) => {
+            this.logger.error(`Could not check the timed out upload of job ${jobId}`, recoveryError);
+            return null;
+          },
+        );
+        if (recovered) {
+          await this.handleRecoveredSubmission(printerId, jobId, fileName, queuePosition, recovered);
+          return;
+        }
+      }
       await this.handleSubmissionFailure(printerId, jobId, fileName, queuePosition, error);
       throw error;
     }
+  }
+
+  /** Time between the checks of an upload that timed out, and how many checks are done (about a minute) */
+  static uploadRecoveryDelayMs = 10_000;
+  static uploadRecoveryAttempts = 6;
+
+  /**
+   * An upload that timed out may still have reached the printer (slow answer of the printer, analysis of a big file).
+   * Checks for a while whether the printer started it or has the complete file, and starts it in that case.
+   * Returns how it was recovered, or null when the file did not arrive or the printer is busy with another file.
+   */
+  private async recoverTimedOutUpload(
+    printerId: number,
+    fileName: string,
+    fileStorageId: string,
+    filamentMap?: FilamentMapStartOptions,
+  ): Promise<"started" | "startedAfterCheck" | null> {
+    const printerApi = this.printerApiFactory.getById(printerId);
+    if (printerApi.type !== OctoprintType && printerApi.type !== MoonrakerType) return null;
+
+    const expectedSize = this.fileStorageService.getFileSize(fileStorageId);
+    const withFilamentMap = !!filamentMap && printerApi.type === MoonrakerType;
+    const baseName = (path?: string | null) => (path ?? "").split("/").pop();
+    let completeBefore = false;
+
+    this.logger.warn(`Upload of ${fileName} to printer ${printerId} timed out, checking whether it arrived`);
+    for (let attempt = 0; attempt < PrintQueueService.uploadRecoveryAttempts; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, PrintQueueService.uploadRecoveryDelayMs));
+
+      const events = await this.printerEventsCache.getPrinterSocketEvents(printerId);
+      const current = events?.current?.payload;
+      const flags = current?.state?.flags;
+      const busy = !!(flags?.printing || flags?.paused || flags?.pausing || flags?.cancelling);
+      const printingFile = baseName(current?.job?.file?.path || current?.job?.file?.name);
+      if (busy) {
+        if (printingFile === baseName(fileName)) return "started";
+        if (printingFile) {
+          this.logger.warn(`Printer ${printerId} is printing ${printingFile}, not starting ${fileName}`);
+          return null;
+        }
+        continue;
+      }
+
+      const file = await printerApi.getFile(fileName).catch(() => null);
+      const complete = !!file && !file.dir && file.size === expectedSize;
+      // Seen complete twice: the printer had the time to start it on its own and did not
+      if (complete && (completeBefore || withFilamentMap)) {
+        this.logger.log(`${fileName} arrived complete on printer ${printerId}, starting it`);
+        if (withFilamentMap) {
+          await (printerApi as MoonrakerApi).startPrintWithFilamentMap(fileName, filamentMap!);
+        } else {
+          await printerApi.startPrint(fileName);
+        }
+        return "startedAfterCheck";
+      }
+      completeBefore = complete;
+    }
+    return null;
+  }
+
+  /** The upload timed out but the print started: the job leaves the queue as after a normal submission */
+  private async handleRecoveredSubmission(
+    printerId: number,
+    jobId: number,
+    fileName: string,
+    queuePosition: number | null | undefined,
+    how: "started" | "startedAfterCheck",
+  ) {
+    const printerName = await this.getPrinterName(printerId).catch(() => `printer ${printerId}`);
+    this.logger.log(`Job ${jobId} (${fileName}) printing on ${printerName} after an upload timeout (${how})`);
+    if (queuePosition !== null && queuePosition !== undefined) {
+      const job = await this.printJobRepository.findOne({ where: { id: jobId } });
+      if (job?.queuePosition === queuePosition) {
+        job.queuePosition = null;
+        await this.printJobRepository.save(job);
+        await this.compactQueuePositions(printerId, queuePosition);
+      }
+    }
+    await this.notificationService.create({
+      level: "warning",
+      code: "submitRecovered",
+      message: `The upload of ${fileName} to ${printerName} timed out, but the file arrived and the print started.`,
+      params: { fileName, printerName, startedByServer: how === "startedAfterCheck" },
+      printerId,
+      jobId,
+    });
   }
 
   /**
@@ -675,13 +773,18 @@ export class PrintQueueService implements IPrintQueueService {
   }
 }
 
+export function isUploadTimeout(error: unknown): boolean {
+  const err = error as any;
+  return err?.code === "ECONNABORTED" || err?.code === "ETIMEDOUT" || /timeout/i.test(err?.message ?? "");
+}
+
 /** The reason of a failed submission, with the answer of the printer when there is one */
 export function submissionErrorReason(error: unknown): string {
   const err = error as any;
   const data = err?.response?.data;
   const answer = typeof data === "string" ? data : (data?.error?.message ?? data?.error ?? data?.message ?? null);
   const status = err?.response?.status;
-  const base = err?.code === "ECONNABORTED" || /timeout/i.test(err?.message ?? "") ? "Upload timed out" : err?.message;
+  const base = isUploadTimeout(error) ? "Upload timed out" : err?.message;
   const parts = [base || "Unknown error"];
   if (status) parts.push(`HTTP ${status}`);
   if (answer && typeof answer === "string" && answer !== base) parts.push(answer.slice(0, 200));

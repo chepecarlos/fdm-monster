@@ -72,6 +72,7 @@ import { FileStorageService } from "@/services/file-storage.service";
 import { PrintJobService } from "@/services/orm/print-job.service";
 import { FileAnalysisService } from "@/services/file-analysis.service";
 import { PrintJobAnalysisTask } from "@/tasks/print-job-analysis.task";
+import { PrinterNotificationsTask } from "@/tasks/printer-notifications.task";
 import { PrintFileDownloaderService } from "@/services/print-file-downloader.service";
 
 export function configureContainer() {
@@ -181,6 +182,7 @@ export function configureContainer() {
     [di.printerWebsocketTask]: asClass(PrinterWebsocketTask).singleton(), // This task is a recurring heartbeat task
     [di.printerWebsocketRestoreTask]: asClass(PrinterWebsocketRestoreTask).singleton(), // Task aimed at testing the printer API
     [di.printJobAnalysisTask]: asClass(PrintJobAnalysisTask).singleton(),
+    [di.printerNotificationsTask]: asClass(PrinterNotificationsTask).singleton(),
   });
 
   return container;

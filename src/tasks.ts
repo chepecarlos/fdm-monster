@@ -28,5 +28,7 @@ export class ServerTasks {
     registerTask(DITokens.printerWebsocketRestoreTask, TaskPresets.PERIODIC, 15 * 1000, false),
     // Analyze pending print jobs every 30 seconds
     registerTask(DITokens.printJobAnalysisTask, TaskPresets.PERIODIC, 30 * 1000, false),
+    // Printer offline / paused notifications every 15 seconds (also listens to finished and failed prints)
+    registerTask(DITokens.printerNotificationsTask, TaskPresets.PERIODIC, 15 * 1000, false),
   ];
 }

@@ -22,7 +22,10 @@ describe("Print queue submission failures and notifications", () => {
   const printerApi = {
     type: OctoprintType as number,
     uploadFile: vi.fn().mockResolvedValue(undefined),
+    getFile: vi.fn().mockRejectedValue(new Error("Not found")),
+    startPrint: vi.fn().mockResolvedValue(undefined),
   };
+  const timeoutError = () => Object.assign(new Error("timeout of 30000ms exceeded"), { code: "ECONNABORTED" });
 
   beforeAll(async () => {
     const fileStorageService = {
@@ -50,7 +53,10 @@ describe("Print queue submission failures and notifications", () => {
 
   beforeEach(async () => {
     vi.restoreAllMocks();
+    PrintQueueService.uploadRecoveryDelayMs = 1;
     printerApi.uploadFile.mockReset().mockResolvedValue(undefined);
+    printerApi.getFile.mockReset().mockRejectedValue(new Error("Not found"));
+    printerApi.startPrint.mockReset().mockResolvedValue(undefined);
     await notificationService.deleteAll();
   });
 
@@ -134,6 +140,66 @@ describe("Print queue submission failures and notifications", () => {
       code: "submitFailed",
       params: { fileName: "copies.gcode", reason: "Upload timed out", requeuedAt: 0 },
     });
+  });
+
+  it("starts the print when a timed out upload arrived complete", async () => {
+    const printer = await createTestPrinter(testRequest);
+    const [first, second] = await queuedJob(printer.id, "slow.gcode", 2);
+    vi.spyOn(printQueueService, "getPrinterNotReadyReason").mockResolvedValue(null);
+    printerApi.uploadFile.mockRejectedValue(timeoutError());
+    printerApi.getFile.mockResolvedValue({ path: "slow.gcode", size: 100, date: null, dir: false });
+
+    const res = await testRequest.post(`${queueRoute}/${printer.id}/submit/${first.id}`).send({});
+    expect(res.status).toBe(200);
+
+    await waitFor(async () => (await notificationService.list()).totalCount > 0);
+    expect(printerApi.startPrint).toHaveBeenCalledWith("slow.gcode");
+    const stored = await printJobService.printJobRepository.findOneBy({ id: first.id });
+    expect(stored?.queuePosition).toBeNull();
+    expect(stored?.status).not.toBe("FAILED");
+    expect((await printJobService.printJobRepository.findOneBy({ id: second.id }))?.queuePosition).toBe(0);
+    expect((await notificationService.list()).items[0]).toMatchObject({
+      level: "warning",
+      code: "submitRecovered",
+      params: { fileName: "slow.gcode", startedByServer: true },
+    });
+  });
+
+  it("does not start it again when the printer already prints the timed out upload", async () => {
+    const printer = await createTestPrinter(testRequest);
+    const [job] = await queuedJob(printer.id, "started.gcode");
+    vi.spyOn(printQueueService, "getPrinterNotReadyReason").mockResolvedValue(null);
+    // The printer received the file and started it, but answered too late
+    printerApi.uploadFile.mockImplementation(async () => {
+      await printerEventsCache.setEvent(printer.id, "current", {
+        state: { text: "Printing", flags: { operational: true, printing: true } },
+        job: { file: { name: "started.gcode", path: "started.gcode" } },
+      } as any);
+      throw timeoutError();
+    });
+
+    await testRequest.post(`${queueRoute}/${printer.id}/submit/${job.id}`).send({});
+
+    await waitFor(async () => (await notificationService.list()).totalCount > 0);
+    expect(printerApi.startPrint).not.toHaveBeenCalled();
+    expect((await notificationService.list()).items[0]).toMatchObject({
+      code: "submitRecovered",
+      params: { startedByServer: false },
+    });
+  });
+
+  it("does not start a partial upload", async () => {
+    const printer = await createTestPrinter(testRequest);
+    const [job] = await queuedJob(printer.id, "partial.gcode");
+    vi.spyOn(printQueueService, "getPrinterNotReadyReason").mockResolvedValue(null);
+    printerApi.uploadFile.mockRejectedValue(timeoutError());
+    printerApi.getFile.mockResolvedValue({ path: "partial.gcode", size: 40, date: null, dir: false });
+
+    await testRequest.post(`${queueRoute}/${printer.id}/submit/${job.id}`).send({});
+
+    await waitFor(async () => (await notificationService.list()).totalCount > 0);
+    expect(printerApi.startPrint).not.toHaveBeenCalled();
+    expect((await notificationService.list()).items[0]).toMatchObject({ code: "submitFailed" });
   });
 
   it("lists, marks read and deletes notifications", async () => {

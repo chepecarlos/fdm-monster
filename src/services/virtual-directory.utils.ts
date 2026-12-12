@@ -10,6 +10,25 @@ export function isInVirtualDirectory(path: string | undefined | null, directory:
   return path === directory || path.startsWith(directory + "/");
 }
 
+const virtualSegmentRule = /^[\p{L}\p{N}_\-.()\s]+$/u;
+
+/**
+ * The virtual directory a slicer asks for (OctoPrint "path" form field, as PrusaSlicer sends it): trims the
+ * slashes and spaces around every folder. Returns "" (the root) for an empty path or one that is not allowed
+ * (parent references or characters the folders do not accept).
+ */
+export function normalizeSlicerUploadPath(path: unknown): string {
+  if (typeof path !== "string") return "";
+  const segments = path
+    .replace(/\\/g, "/")
+    .split("/")
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0 && segment !== ".");
+  if (segments.some((segment) => segment === ".." || !virtualSegmentRule.test(segment))) return "";
+  const normalized = segments.join("/");
+  return normalized.length <= 500 ? normalized : "";
+}
+
 export interface VirtualDirectoryMarker {
   type: "directory";
   path: string;

@@ -31,6 +31,9 @@ License: AGPL-3.0, like FDM Monster.
 | OctoPrint printers with the OctoPrint-Spoolman plugin: before printing from the queue, the filaments of the file are compared with the spool selected in every tool (missing spool, other material or color, not enough filament left). Only a check, the file is never changed | Pending |
 | File Storage shows the slicer a file comes from (PrusaSlicer, Snapmaker Orca, OrcaSlicer, ...) with its version, instead of the OctoPrint logo for every G-code | Pending |
 | Settings → Filament: when to show the filament dialog before printing from the queue (always, only with warnings, never), color tolerance, filament margin in grams, comparing the material, and blocking printing while there are warnings | Pending |
+| Snapmaker U1: warning before printing when the printer's auto replenish ignores the color and another loaded head of the same type has a different color (on runout the U1 would continue with it) | Pending |
+| Files sent from PrusaSlicer to a folder (`Folder/file.gcode`) are stored in that virtual folder | Pending |
+| Print queue page: the copies of a file are one row (count and positions), the tab is kept in the address (`/queue`), and sending a queued job preselects its printer; the queue menu lists every printer once | Pending |
 
 ## Usage
 
@@ -39,7 +42,7 @@ Same as the official image, only the image name changes:
 ```yaml
 services:
   fdm-monster:
-    image: chepecarlos/fdm-monster:2.1.1-fork.6   # instead of fdmmonster/fdm-monster:2.1.1
+    image: chepecarlos/fdm-monster:2.1.1-fork.7   # instead of fdmmonster/fdm-monster:2.1.1
     restart: unless-stopped
     ports:
       - "4000:4000"

@@ -13,7 +13,13 @@ import { API_STATE } from "@/shared/dtos/api-state.type";
 import { captureException } from "@sentry/node";
 import AdmZip from "adm-zip";
 import { threeMfHasGcode } from "@/utils/parsers/3mf.parser";
-import { BadRequestException, ConflictException, NotFoundException } from "@/exceptions/runtime.exceptions";
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  PrinterNotReadyException,
+} from "@/exceptions/runtime.exceptions";
+import { NotificationService } from "@/services/orm/notification.service";
 import { PrinterEventsCache } from "@/state/printer-events.cache";
 import { MoonrakerType, OctoprintType } from "@/services/printer-api.interface";
 import type { OctoprintApi } from "@/services/octoprint.api";
@@ -92,6 +98,7 @@ export class PrintQueueService implements IPrintQueueService {
     private readonly fileStorageService: FileStorageService,
     private readonly printerSocketStore: PrinterSocketStore,
     private readonly printerEventsCache: PrinterEventsCache,
+    private readonly notificationService: NotificationService,
   ) {
     this.printJobRepository = typeormService.getDataSource().getRepository(PrintJob);
     this.printerRepository = typeormService.getDataSource().getRepository(Printer);
@@ -152,6 +159,31 @@ export class PrintQueueService implements IPrintQueueService {
     const events = await this.printerEventsCache.getPrinterSocketEvents(printerId);
     const flags = events?.current?.payload?.state?.flags;
     return !!(flags?.printing || flags?.paused || flags?.pausing || flags?.cancelling);
+  }
+
+  /**
+   * Why the printer cannot take a print now, from its last known state: disabled, not answering, or not operational
+   * (OctoPrint "Offline after error", Klipper not ready). Null when it looks ready or nothing is known yet.
+   */
+  async getPrinterNotReadyReason(printerId: number): Promise<string | null> {
+    const printer = await this.printerRepository.findOne({ where: { id: printerId } });
+    if (printer && !printer.enabled) return "Disabled";
+
+    const apiState = this.printerSocketStore.getPrinterSocket(printerId)?.apiState;
+    if (apiState === API_STATE.noResponse) return "Not responding";
+    if (apiState === API_STATE.authFail || apiState === API_STATE.globalKey) return "Authentication failed";
+
+    const events = await this.printerEventsCache.getPrinterSocketEvents(printerId);
+    const state = events?.current?.payload?.state;
+    if (state?.flags && state.flags.operational === false) {
+      return state.text || state.error || "Not operational";
+    }
+    return null;
+  }
+
+  private async getPrinterName(printerId: number): Promise<string> {
+    const printer = await this.printerRepository.findOne({ where: { id: printerId } });
+    return printer?.name ?? `printer ${printerId}`;
   }
 
   async addToQueue(printerId: number, jobId: number, position?: number): Promise<void> {
@@ -498,6 +530,23 @@ export class PrintQueueService implements IPrintQueueService {
       throw new ConflictException(`Printer ${printerId} is already printing, wait until it finishes`);
     }
 
+    const notReady = await this.getPrinterNotReadyReason(printerId);
+    if (notReady) {
+      const printerName = await this.getPrinterName(printerId);
+      this.logger.warn(
+        `Not submitting job ${jobId} (${job.fileName}) to ${printerName}: printer not ready (${notReady})`,
+      );
+      await this.notificationService.create({
+        level: "warning",
+        code: "submitRefused",
+        message: `${job.fileName} was not sent to ${printerName}: the printer is not ready (${notReady}). It stays in the queue.`,
+        params: { fileName: job.fileName, printerName, state: notReady },
+        printerId,
+        jobId,
+      });
+      throw new PrinterNotReadyException(`${printerName} is not ready: ${notReady}`, notReady);
+    }
+
     const queuePosition = job.queuePosition;
     if (job.queuePosition !== null) {
       const oldPosition = job.queuePosition;
@@ -565,22 +614,179 @@ export class PrintQueueService implements IPrintQueueService {
         }
       }
     } catch (error) {
-      this.logger.error(`Failed to submit job ${jobId} to printer ${printerId}`, error);
-
-      try {
-        const job = await this.printJobRepository.findOne({ where: { id: jobId } });
-        if (job) {
-          job.status = "FAILED";
-          job.statusReason = `Print submission failed: ${error instanceof Error ? error.message : "Unknown error"}`;
-          job.endedAt = new Date();
-          await this.printJobRepository.save(job);
-          this.logger.log(`Updated job ${jobId} status to FAILED (still in queue for retry)`);
+      if (isUploadTimeout(error) && fileStorageId) {
+        const recovered = await this.recoverTimedOutUpload(printerId, fileName, fileStorageId, filamentMap).catch(
+          (recoveryError) => {
+            this.logger.error(`Could not check the timed out upload of job ${jobId}`, recoveryError);
+            return null;
+          },
+        );
+        if (recovered) {
+          await this.handleRecoveredSubmission(printerId, jobId, fileName, queuePosition, recovered);
+          return;
         }
-      } catch (updateError) {
-        this.logger.error(`Failed to update job ${jobId} status after submission error`, updateError);
       }
-
+      await this.handleSubmissionFailure(printerId, jobId, fileName, queuePosition, error);
       throw error;
     }
   }
+
+  /** Time between the checks of an upload that timed out, and how many checks are done (about a minute) */
+  static uploadRecoveryDelayMs = 10_000;
+  static uploadRecoveryAttempts = 6;
+
+  /**
+   * An upload that timed out may still have reached the printer (slow answer of the printer, analysis of a big file).
+   * Checks for a while whether the printer started it or has the complete file, and starts it in that case.
+   * Returns how it was recovered, or null when the file did not arrive or the printer is busy with another file.
+   */
+  private async recoverTimedOutUpload(
+    printerId: number,
+    fileName: string,
+    fileStorageId: string,
+    filamentMap?: FilamentMapStartOptions,
+  ): Promise<"started" | "startedAfterCheck" | null> {
+    const printerApi = this.printerApiFactory.getById(printerId);
+    if (printerApi.type !== OctoprintType && printerApi.type !== MoonrakerType) return null;
+
+    const expectedSize = this.fileStorageService.getFileSize(fileStorageId);
+    const withFilamentMap = !!filamentMap && printerApi.type === MoonrakerType;
+    const baseName = (path?: string | null) => (path ?? "").split("/").pop();
+    let completeBefore = false;
+
+    this.logger.warn(`Upload of ${fileName} to printer ${printerId} timed out, checking whether it arrived`);
+    for (let attempt = 0; attempt < PrintQueueService.uploadRecoveryAttempts; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, PrintQueueService.uploadRecoveryDelayMs));
+
+      const events = await this.printerEventsCache.getPrinterSocketEvents(printerId);
+      const current = events?.current?.payload;
+      const flags = current?.state?.flags;
+      const busy = !!(flags?.printing || flags?.paused || flags?.pausing || flags?.cancelling);
+      const printingFile = baseName(current?.job?.file?.path || current?.job?.file?.name);
+      if (busy) {
+        if (printingFile === baseName(fileName)) return "started";
+        if (printingFile) {
+          this.logger.warn(`Printer ${printerId} is printing ${printingFile}, not starting ${fileName}`);
+          return null;
+        }
+        continue;
+      }
+
+      const file = await printerApi.getFile(fileName).catch(() => null);
+      const complete = !!file && !file.dir && file.size === expectedSize;
+      // Seen complete twice: the printer had the time to start it on its own and did not
+      if (complete && (completeBefore || withFilamentMap)) {
+        this.logger.log(`${fileName} arrived complete on printer ${printerId}, starting it`);
+        if (withFilamentMap) {
+          await (printerApi as MoonrakerApi).startPrintWithFilamentMap(fileName, filamentMap!);
+        } else {
+          await printerApi.startPrint(fileName);
+        }
+        return "startedAfterCheck";
+      }
+      completeBefore = complete;
+    }
+    return null;
+  }
+
+  /** The upload timed out but the print started: the job leaves the queue as after a normal submission */
+  private async handleRecoveredSubmission(
+    printerId: number,
+    jobId: number,
+    fileName: string,
+    queuePosition: number | null | undefined,
+    how: "started" | "startedAfterCheck",
+  ) {
+    const printerName = await this.getPrinterName(printerId).catch(() => `printer ${printerId}`);
+    this.logger.log(`Job ${jobId} (${fileName}) printing on ${printerName} after an upload timeout (${how})`);
+    if (queuePosition !== null && queuePosition !== undefined) {
+      const job = await this.printJobRepository.findOne({ where: { id: jobId } });
+      if (job?.queuePosition === queuePosition) {
+        job.queuePosition = null;
+        await this.printJobRepository.save(job);
+        await this.compactQueuePositions(printerId, queuePosition);
+      }
+    }
+    await this.notificationService.create({
+      level: "warning",
+      code: "submitRecovered",
+      message: `The upload of ${fileName} to ${printerName} timed out, but the file arrived and the print started.`,
+      params: { fileName, printerName, startedByServer: how === "startedAfterCheck" },
+      printerId,
+      jobId,
+    });
+  }
+
+  /**
+   * A submission that failed in the background: the job goes back to its place in the queue (it was taken out when
+   * submitting) or, when it was not queued, is marked FAILED; the reason is logged and sent to the notifications.
+   */
+  private async handleSubmissionFailure(
+    printerId: number,
+    jobId: number,
+    fileName: string,
+    queuePosition: number | null | undefined,
+    error: unknown,
+  ) {
+    const reason = submissionErrorReason(error);
+    const printerName = await this.getPrinterName(printerId).catch(() => `printer ${printerId}`);
+    this.logger.error(`Failed to submit job ${jobId} (${fileName}) to ${printerName}: ${reason}`);
+
+    let requeuedAt: number | null = null;
+    try {
+      const job = await this.printJobRepository.findOne({ where: { id: jobId } });
+      if (job) {
+        job.statusReason = `Print submission failed: ${reason}`;
+        if (queuePosition !== null && queuePosition !== undefined && job.queuePosition === null) {
+          const maxPosition = await this.getMaxQueuePosition(printerId);
+          requeuedAt = Math.min(queuePosition, (maxPosition ?? -1) + 1);
+          await this.shiftQueuePositions(printerId, requeuedAt);
+          job.queuePosition = requeuedAt;
+          job.status = "QUEUED";
+          job.startedAt = null;
+          job.endedAt = null;
+        } else {
+          job.status = "FAILED";
+          job.endedAt = new Date();
+        }
+        await this.printJobRepository.save(job);
+        this.logger.log(
+          requeuedAt !== null
+            ? `Job ${jobId} back in the queue of ${printerName} at position ${requeuedAt}`
+            : `Job ${jobId} marked FAILED`,
+        );
+      }
+    } catch (updateError) {
+      this.logger.error(`Failed to update job ${jobId} status after submission error`, updateError);
+    }
+
+    await this.notificationService.create({
+      level: "error",
+      code: "submitFailed",
+      message:
+        `${fileName} could not be sent to ${printerName}: ${reason}.` +
+        (requeuedAt !== null ? ` It is back in the queue (position ${requeuedAt}).` : ""),
+      params: { fileName, printerName, reason, requeuedAt },
+      printerId,
+      jobId,
+    });
+  }
+}
+
+export function isUploadTimeout(error: unknown): boolean {
+  const err = error as any;
+  return err?.code === "ECONNABORTED" || err?.code === "ETIMEDOUT" || /timeout/i.test(err?.message ?? "");
+}
+
+/** The reason of a failed submission, with the answer of the printer when there is one */
+export function submissionErrorReason(error: unknown): string {
+  const err = error as any;
+  const data = err?.response?.data;
+  const answer = typeof data === "string" ? data : (data?.error?.message ?? data?.error ?? data?.message ?? null);
+  const status = err?.response?.status;
+  const base = isUploadTimeout(error) ? "Upload timed out" : err?.message;
+  const parts = [base || "Unknown error"];
+  if (status) parts.push(`HTTP ${status}`);
+  if (answer && typeof answer === "string" && answer !== base) parts.push(answer.slice(0, 200));
+  return parts.join(" - ");
 }

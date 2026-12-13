@@ -12,3 +12,4 @@ export { Tag } from "./tag.entity";
 export { PrintJob } from "./print-job.entity";
 export { PrinterMaintenanceLog } from "./printer-maintenance-log.entity";
 export { ApiKey } from "./api-key.entity";
+export { Notification } from "./notification.entity";

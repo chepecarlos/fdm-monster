@@ -22,6 +22,7 @@ export const DITokens = {
   floorPositionService: "floorPositionService",
   printJobService: "printJobService",
   printQueueService: "printQueueService",
+  notificationService: "notificationService",
   fileStorageService: "fileStorageService",
   fileAnalysisService: "fileAnalysisService",
   printFileDownloaderService: "printFileDownloaderService",
@@ -80,4 +81,5 @@ export const DITokens = {
   printerWebsocketTask: "printerWebsocketTask",
   printerWebsocketRestoreTask: "printerWebsocketRestoreTask",
   printJobAnalysisTask: "printJobAnalysisTask",
+  printerNotificationsTask: "printerNotificationsTask",
 } as const;

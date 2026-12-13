@@ -10,7 +10,12 @@ import { PrinterCache } from "@/state/printer.cache";
 import type { ILoggerFactory } from "@/handlers/logger-factory";
 import { LoggerService } from "@/handlers/logger";
 import { ParamId } from "@/middleware/param-converter.middleware";
-import { BadRequestException, ConflictException, NotFoundException } from "@/exceptions/runtime.exceptions";
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  PrinterNotReadyException,
+} from "@/exceptions/runtime.exceptions";
 import { extractThumbnailsFromMetadata } from "@/utils/thumbnail.util";
 import { validateInput } from "@/handlers/validators";
 import { z } from "zod";
@@ -434,6 +439,12 @@ export class PrintQueueController {
         jobId,
       });
     } catch (error) {
+      if (error instanceof PrinterNotReadyException) {
+        res
+          .status(409)
+          .send({ error: "Printer not ready", code: "printerNotReady", state: error.state, message: error.message });
+        return;
+      }
       if (error instanceof ConflictException) {
         res.status(409).send({ error: "Printer is busy", message: error.message });
         return;

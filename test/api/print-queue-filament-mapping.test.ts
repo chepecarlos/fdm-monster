@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MoonrakerType, OctoprintType } from "@/services/printer-api.interface";
 import { PrinterEventsCache } from "@/state/printer-events.cache";
+import { PrintQueueService } from "@/services/print-queue.service";
 
 describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
   let testRequest: any;
@@ -63,6 +64,11 @@ describe("PrintQueueController filament mapping (Snapmaker U1)", () => {
     testRequest = request;
     printJobService = container.resolve<PrintJobService>(DITokens.printJobService);
     printerEventsCache = container.resolve<PrinterEventsCache>(DITokens.printerEventsCache);
+    // The test printers are disabled: skip the "printer not ready" check
+    vi.spyOn(
+      container.resolve<PrintQueueService>(DITokens.printQueueService),
+      "getPrinterNotReadyReason",
+    ).mockResolvedValue(null);
   });
 
   afterAll(() => rmSync(tempDir, { recursive: true, force: true }));

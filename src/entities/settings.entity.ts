@@ -46,6 +46,8 @@ export class Settings {
     largeTiles: boolean;
     tilePreferCancelOverQuickStop: boolean;
     gridNameSortDirection?: "horizontal" | "vertical";
+    nightStartMinute?: number;
+    nightEndMinute?: number;
   };
 
   @Column({ type: "simple-json", nullable: false })

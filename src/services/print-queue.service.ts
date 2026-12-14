@@ -21,6 +21,7 @@ import {
 } from "@/exceptions/runtime.exceptions";
 import { NotificationService } from "@/services/orm/notification.service";
 import { PrinterEventsCache } from "@/state/printer-events.cache";
+import { FileUploadTrackerCache } from "@/state/file-upload-tracker.cache";
 import { MoonrakerType, OctoprintType } from "@/services/printer-api.interface";
 import type { OctoprintApi } from "@/services/octoprint.api";
 import { getSpoolmanToolFilaments } from "@/services/octoprint/spoolman-tools.util";
@@ -99,6 +100,7 @@ export class PrintQueueService implements IPrintQueueService {
     private readonly printerSocketStore: PrinterSocketStore,
     private readonly printerEventsCache: PrinterEventsCache,
     private readonly notificationService: NotificationService,
+    private readonly fileUploadTrackerCache: FileUploadTrackerCache,
   ) {
     this.printJobRepository = typeormService.getDataSource().getRepository(PrintJob);
     this.printerRepository = typeormService.getDataSource().getRepository(Printer);
@@ -590,11 +592,14 @@ export class PrintQueueService implements IPrintQueueService {
 
       this.logger.log(`Uploading file ${fileName} to printer ${printerId} and starting print`);
       const withFilamentMap = !!filamentMap && printerApi.type === MoonrakerType;
+      // Tracked like an upload from the files page, so the progress shows on the printer tile
+      const uploadToken = this.fileUploadTrackerCache.addNamedUploadTracker(fileName, printerId);
       await printerApi.uploadFile({
         stream: fileStream,
         fileName,
         contentLength: fileSize,
         startPrint: !withFilamentMap,
+        uploadToken,
       });
       if (withFilamentMap) {
         this.logger.log(

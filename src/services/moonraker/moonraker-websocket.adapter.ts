@@ -67,6 +67,15 @@ export type SubscriptionType = IdleTimeoutObject &
  */
 export const MAX_QUERY_FAILURES_BEFORE_NO_RESPONSE = 3;
 
+/** Wait between attempts to reopen a connection that was closed by the printer or could not be set up */
+export const REOPEN_DELAY_MS = 10 * 1000;
+
+/**
+ * Moonraker sends a status update every second; this long without any message means the connection is dead
+ * (Wi-Fi dropped without closing it) and it is reopened.
+ */
+export const SILENT_SOCKET_MS = 60 * 1000;
+
 export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter implements IWebsocketAdapter {
   readonly printerType = 1;
   socketState: SocketState = SOCKET_STATE.unopened;
@@ -81,6 +90,9 @@ export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter imple
   printerId?: number;
   refreshPrinterObjectsInterval?: NodeJS.Timeout;
   consecutiveQueryFailures = 0;
+  /** Closed on purpose (printer disabled, deleted or reconnected by the server): not reopened by itself */
+  private closedByServer = false;
+  private lastSetupAttempt = 0;
   printerObjects: PrinterObjectsQueryDto<SubscriptionType | null> = {
     eventtime: null,
     status: null,
@@ -127,8 +139,9 @@ export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter imple
     };
   }
 
+  /** A connection the printer closed, or that could not be set up, is retried every few seconds */
   needsReopen() {
-    return false;
+    return !this.closedByServer && this.isClosedOrAborted() && Date.now() - this.lastSetupAttempt >= REOPEN_DELAY_MS;
   }
 
   needsSetup() {
@@ -164,12 +177,16 @@ export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter imple
   }
 
   close() {
+    this.closedByServer = true;
     clearInterval(this.refreshPrinterObjectsInterval);
     super.close();
   }
 
   async setupSocketSession(): Promise<void> {
-    this.resetSocketState();
+    this.closedByServer = false;
+    this.lastSetupAttempt = Date.now();
+    // Only the connection is reset: a printer that was answering keeps its API state while reconnecting
+    this.setSocketState(SOCKET_STATE.unopened);
 
     // Can 404 or 503
     // const oneshot = await this.client.getAccessOneshotToken(this.login);
@@ -178,9 +195,7 @@ export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter imple
 
     await this.moonrakerClient.getApiVersion(this.login).catch((e: AxiosError) => {
       this.setSocketState("aborted");
-      this.logger.error(`Printer (${this.printerId}) network or transport error, marking it as unreachable; ${e}`);
-      this.setApiState("noResponse");
-
+      this.reportFailure(`Printer (${this.printerId}) network or transport error while connecting; ${e}`);
       throw e;
     });
     this.setApiState(API_STATE.responding);
@@ -250,12 +265,13 @@ export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter imple
         } else if (ae.response?.status === 404) {
           this.logger.error("Error while afterOpened (404) - usually this means Moonraker is still starting");
         }
+        this.reportFailure("Could not subscribe to the Moonraker printer objects");
+      } else {
+        this.logger.error("Unknown error while afterOpened");
         this.setApiState(API_STATE.noResponse);
-        return;
       }
-
-      this.logger.error("Unknown error while afterOpened");
-      this.setApiState(API_STATE.noResponse);
+      // Without the subscription no status arrives on this connection: close it, it is reopened shortly
+      this.socket?.close();
     }
   }
 
@@ -338,7 +354,41 @@ export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter imple
     await this.emitEvent(WsMessage.WS_ERROR, error?.length ? error : "connection error");
   }
 
+  /**
+   * A failed request to the printer. A printer that was answering keeps its last state for a few failures in a row
+   * (printer busy calibrating, weak Wi-Fi): only then it is reported as not responding.
+   */
+  private reportFailure(message: string) {
+    this.consecutiveQueryFailures++;
+    if (
+      this.apiState === API_STATE.responding &&
+      this.consecutiveQueryFailures < MAX_QUERY_FAILURES_BEFORE_NO_RESPONSE
+    ) {
+      this.logger.warn(
+        `${message} (attempt ${this.consecutiveQueryFailures}/${MAX_QUERY_FAILURES_BEFORE_NO_RESPONSE}), keeping the last state`,
+      );
+      return;
+    }
+    this.logger.error(message);
+    this.setApiState(API_STATE.noResponse);
+  }
+
+  /** A connection without messages for a long time is dead even if it was never closed: drop it to reopen it */
+  private dropSilentSocket(now = Date.now()) {
+    if (
+      this.socketState === SOCKET_STATE.authenticated &&
+      this.lastMessageReceivedTimestamp &&
+      now - this.lastMessageReceivedTimestamp > SILENT_SOCKET_MS
+    ) {
+      this.logger.warn(
+        `Printer (${this.printerId}) sent nothing for ${Math.round((now - this.lastMessageReceivedTimestamp) / 1000)}s, reopening the connection`,
+      );
+      this.socket?.terminate();
+    }
+  }
+
   private async updateCurrentStateSafely() {
+    this.dropSilentSocket();
     try {
       const query: Partial<Record<KnownPrinterObject, []>> = this.subscriptionObjects;
       const objects = await this.moonrakerClient.getPrinterObjectsQuery<PrinterObjectsQueryDto<SubscriptionType>>(
@@ -361,16 +411,7 @@ export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter imple
           this.printerObjects.eventtime = Date.now();
           return await this.emitCurrentEvent(this.printerObjects);
         }
-        this.consecutiveQueryFailures++;
-        if (this.consecutiveQueryFailures < MAX_QUERY_FAILURES_BEFORE_NO_RESPONSE) {
-          // Likely transient (printer busy calibrating, network hiccup): keep the last known state for now
-          this.logger.warn(
-            `Could not update Moonraker printer objects (attempt ${this.consecutiveQueryFailures}/${MAX_QUERY_FAILURES_BEFORE_NO_RESPONSE}), keeping the last state`,
-          );
-          return;
-        }
-        this.logger.error("Could not update Moonraker printer objects due to a request error");
-        this.setApiState(API_STATE.noResponse);
+        this.reportFailure("Could not update Moonraker printer objects due to a request error");
         return;
       }
 

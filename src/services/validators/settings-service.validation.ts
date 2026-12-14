@@ -21,6 +21,9 @@ export const frontendSettingsUpdateSchema = z.object({
   largeTiles: z.boolean(),
   tilePreferCancelOverQuickStop: z.boolean(),
   gridNameSortDirection: z.enum(["horizontal", "vertical"]).optional(),
+  // Queue timeline: nobody sends queued jobs between these minutes of the day (night)
+  nightStartMinute: z.number().int().min(0).max(1439).optional(),
+  nightEndMinute: z.number().int().min(0).max(1439).optional(),
 });
 
 export const filamentSettingsUpdateSchema = z.object({

@@ -37,6 +37,10 @@ License: AGPL-3.0, like FDM Monster.
 | Notification center in the top bar: queued jobs that fail to be sent go back to the queue with the reason; uploads that time out are checked on the printer and started when the file arrived complete; finished, failed, cancelled and paused prints and printers that stop answering are reported | Pending |
 | Print queue page can be sorted by position, printer, file name or queued time | Pending |
 | File Storage reorganized: one toolbar, filters by slicer, material, printer model and plates, sorting, a selection bar, drag and drop anywhere on the page, and compact cards on phones | Pending |
+| Print Jobs page: a timeline view of the next hours of every printer (current print and its queue, when each one gets free, configurable night hours in which nobody sends a job, offline printers with their queue) | Pending |
+| The printer tile shows the upload of a queued job with its progress ("Uploading") | Pending |
+| Moonraker printers reconnect on their own: a connection closed by the printer is reopened, a failed setup is retried and a silent connection is dropped | Pending |
+| File Storage keeps the current folder in the address (`?folder=`); the page query survives the login redirect | Pending |
 
 ## Usage
 
@@ -45,7 +49,7 @@ Same as the official image, only the image name changes:
 ```yaml
 services:
   fdm-monster:
-    image: chepecarlos/fdm-monster:2.1.1-fork.8   # instead of fdmmonster/fdm-monster:2.1.1
+    image: chepecarlos/fdm-monster:2.1.1-fork.9   # instead of fdmmonster/fdm-monster:2.1.1
     restart: unless-stopped
     ports:
       - "4000:4000"

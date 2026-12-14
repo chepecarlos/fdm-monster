@@ -7,6 +7,7 @@ import type { ILoggerFactory } from "@/handlers/logger-factory";
 import { TrackedUpload } from "@/services/interfaces/file-upload-tracker.interface";
 
 export class FileUploadTrackerCache {
+  static finishedUploadRetentionMs = 5 * 60 * 1000;
   private readonly currentUploads: TrackedUpload[] = [];
 
   private readonly logger: LoggerService;
@@ -25,6 +26,7 @@ export class FileUploadTrackerCache {
   }
 
   getUploads() {
+    this.pruneFinishedUploads();
     return {
       current: this.currentUploads,
     };
@@ -34,7 +36,12 @@ export class FileUploadTrackerCache {
     return this.currentUploads.find((cu) => cu.correlationToken === correlationToken);
   }
 
-  addUploadTracker(multerFile: Express.Multer.File, printerId: number) {
+  /** Tracks an upload that does not come from a browser, like a print queue job sent to its printer */
+  addNamedUploadTracker(fileName: string, printerId: number) {
+    return this.addUploadTracker({ originalname: fileName }, printerId);
+  }
+
+  addUploadTracker(multerFile: TrackedUpload["multerFile"], printerId: number) {
     const correlationToken = generateCorrelationToken();
     this.logger.log(`Starting upload session with token ${correlationToken}`);
 
@@ -51,6 +58,16 @@ export class FileUploadTrackerCache {
     });
 
     return correlationToken;
+  }
+
+  /** Finished uploads are kept a while so clients see the result, then dropped instead of piling up */
+  private pruneFinishedUploads(now = Date.now()) {
+    for (let i = this.currentUploads.length - 1; i >= 0; i--) {
+      const completedAt = this.currentUploads[i].completedAt;
+      if (completedAt && now - completedAt > FileUploadTrackerCache.finishedUploadRetentionMs) {
+        this.currentUploads.splice(i, 1);
+      }
+    }
   }
 
   handleUploadProgress(token: string, event: AxiosProgressEvent) {

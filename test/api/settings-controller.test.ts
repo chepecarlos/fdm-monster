@@ -100,6 +100,23 @@ describe(SettingsController.name, () => {
     expectOkResponse(response);
   });
 
+  it("stores the night hours of the queue timeline with the frontend settings", async () => {
+    const settings: FrontendSettingsDto = {
+      gridCols: 4,
+      gridRows: 2,
+      largeTiles: false,
+      tilePreferCancelOverQuickStop: false,
+      nightStartMinute: 22 * 60 + 30,
+      nightEndMinute: 6 * 60,
+    };
+    const response = await request.put(frontendSettingsRoute).send(settings);
+    expectOkResponse(response);
+    expect(response.body[frontendSettingKey]).toMatchObject({ nightStartMinute: 1350, nightEndMinute: 360 });
+
+    const invalid = await request.put(frontendSettingsRoute).send({ ...settings, nightEndMinute: 1440 });
+    expect(invalid.status).toBe(400);
+  });
+
   it("should OK on PUT filament settings", async () => {
     const newFilamentSettings = {
       reviewMode: "warnings",

@@ -165,6 +165,20 @@ describe("Print queue submission failures and notifications", () => {
     });
   });
 
+  it("tracks the upload of a queued job so its progress can be shown", async () => {
+    const printer = await createTestPrinter(testRequest);
+    const [job] = await queuedJob(printer.id, "tracked.gcode");
+    vi.spyOn(printQueueService, "getPrinterNotReadyReason").mockResolvedValue(null);
+
+    await testRequest.post(`${queueRoute}/${printer.id}/submit/${job.id}`).send({});
+
+    await waitFor(async () => printerApi.uploadFile.mock.calls.length > 0);
+    const { uploadToken } = printerApi.uploadFile.mock.calls[0][0];
+    expect(uploadToken).toBeTruthy();
+    const tracker = (printQueueService as any).fileUploadTrackerCache.getUpload(uploadToken);
+    expect(tracker).toMatchObject({ printerId: printer.id, multerFile: { originalname: "tracked.gcode" } });
+  });
+
   it("does not start it again when the printer already prints the timed out upload", async () => {
     const printer = await createTestPrinter(testRequest);
     const [job] = await queuedJob(printer.id, "started.gcode");

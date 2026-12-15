@@ -41,6 +41,10 @@ License: AGPL-3.0, like FDM Monster.
 | The printer tile shows the upload of a queued job with its progress ("Uploading") | Pending |
 | Moonraker printers reconnect on their own: a connection closed by the printer is reopened, a failed setup is retried and a silent connection is dropped | Pending |
 | File Storage keeps the current folder in the address (`?folder=`); the page query survives the login redirect | Pending |
+| OctoPrint: cancelling a print no longer creates a new job (and a "cancelled" notification) on every status message while OctoPrint is still cancelling | Pending |
+| Notifications: the same finished, failed or cancelled print of a printer is reported once a minute at most | Pending |
+| Phones: a bottom navigation bar (Home, Printers, Queue with its count, Files, More) and a compact top bar with the page title and the printers at a glance | Pending |
+| The queue no longer fails with "e.split is not a function" on files whose filament types are stored as a list (Snapmaker Orca) | Pending |
 
 ## Usage
 
@@ -49,7 +53,7 @@ Same as the official image, only the image name changes:
 ```yaml
 services:
   fdm-monster:
-    image: chepecarlos/fdm-monster:2.1.1-fork.9   # instead of fdmmonster/fdm-monster:2.1.1
+    image: chepecarlos/fdm-monster:2.1.1-fork.10   # instead of fdmmonster/fdm-monster:2.1.1
     restart: unless-stopped
     ports:
       - "4000:4000"

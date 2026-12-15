@@ -138,7 +138,10 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
       const filePath = payload?.job?.file?.path;
       const completion = payload?.progress?.completion;
 
-      if (flags?.printing && filePath) {
+      // While cancelling (or finishing, or on error) OctoPrint still reports printing: starting a job then would
+      // create a new job on every message, each one failed right away below
+      const ending = flags?.cancelling || flags?.finishing || flags?.error;
+      if (flags?.printing && !ending && filePath) {
         const printerName = await this.getPrinterName(printerId);
         const job = await this.printJobService.markStarted(printerId, filePath, printerName);
 

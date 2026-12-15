@@ -23,9 +23,12 @@ interface PrinterWatchState {
 export class PrinterNotificationsTask implements TaskService {
   /** A printer that does not answer for this long is reported offline (short hiccups are ignored) */
   static offlineAfterMs = 2 * 60 * 1000;
+  /** The same print event (printer, file and kind) is reported once in this time, a repeated event is dropped */
+  static repeatWindowMs = 60 * 1000;
 
   private readonly logger: LoggerService;
   private readonly printers = new Map<number, PrinterWatchState>();
+  private readonly lastPrintEvents = new Map<string, number>();
 
   constructor(
     loggerFactory: ILoggerFactory,
@@ -46,12 +49,24 @@ export class PrinterNotificationsTask implements TaskService {
     action().catch((error) => this.logger.error("Could not create a printer notification", error));
   }
 
+  /** False when the same event of the same print was already reported a moment ago */
+  isNewPrintEvent(code: string, printerId: number, fileName: string, now = Date.now()) {
+    for (const [key, at] of this.lastPrintEvents) {
+      if (now - at >= PrinterNotificationsTask.repeatWindowMs) this.lastPrintEvents.delete(key);
+    }
+    const key = `${code}:${printerId}:${fileName}`;
+    if (this.lastPrintEvents.has(key)) return false;
+    this.lastPrintEvents.set(key, now);
+    return true;
+  }
+
   private async printerName(printerId: number) {
     const printer = await this.printerCache.getCachedPrinterOrThrowAsync(printerId).catch(() => null);
     return printer?.name ?? `printer ${printerId}`;
   }
 
   async onPrintCompleted(event: { jobId: number; printerId: number; fileName: string; actualTimeSeconds?: number }) {
+    if (!this.isNewPrintEvent("printFinished", event.printerId, event.fileName)) return;
     const printerName = await this.printerName(event.printerId);
     const durationSeconds = event.actualTimeSeconds ? Math.round(event.actualTimeSeconds) : null;
     await this.notificationService.create({
@@ -69,6 +84,7 @@ export class PrinterNotificationsTask implements TaskService {
     if (/^cancel/i.test(event.reason ?? "")) {
       return this.onPrintCancelled(event);
     }
+    if (!this.isNewPrintEvent("printFailed", event.printerId, event.fileName)) return;
     const printerName = await this.printerName(event.printerId);
     const reason = event.reason || "Error";
     await this.notificationService.create({
@@ -82,6 +98,7 @@ export class PrinterNotificationsTask implements TaskService {
   }
 
   async onPrintCancelled(event: { jobId: number; printerId: number; fileName: string }) {
+    if (!this.isNewPrintEvent("printCancelled", event.printerId, event.fileName)) return;
     const printerName = await this.printerName(event.printerId);
     await this.notificationService.create({
       level: "warning",

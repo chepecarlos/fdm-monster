@@ -43,6 +43,29 @@ describe(PrinterNotificationsTask.name, () => {
     expect(created[0].params).toMatchObject({ printerName: "MK4s", durationSeconds: 3600 });
   });
 
+  it("reports a repeated cancel of the same print once", async () => {
+    for (let jobId = 10; jobId < 15; jobId++) {
+      events.emit("printJob.failed", { jobId, printerId: 1, fileName: "box.gcode", reason: "Cancelled" });
+    }
+    events.emit("printJob.failed", { jobId: 20, printerId: 1, fileName: "lid.gcode", reason: "Cancelled" });
+    await flush();
+
+    expect(created.map((n) => [n.code, n.jobId])).toEqual([
+      ["printCancelled", 10],
+      ["printCancelled", 20],
+    ]);
+  });
+
+  it("reports the same print event again after a while", () => {
+    const start = 1_000_000;
+    expect(task.isNewPrintEvent("printCancelled", 1, "box.gcode", start)).toBe(true);
+    expect(task.isNewPrintEvent("printCancelled", 1, "box.gcode", start + 30_000)).toBe(false);
+    expect(task.isNewPrintEvent("printFinished", 1, "box.gcode", start + 30_000)).toBe(true);
+    expect(
+      task.isNewPrintEvent("printCancelled", 1, "box.gcode", start + PrinterNotificationsTask.repeatWindowMs),
+    ).toBe(true);
+  });
+
   it("reports a printer offline after a while, once, and when it is back", async () => {
     const start = 1_000_000;
     await task.checkPrinter(1, "MK4s", start);

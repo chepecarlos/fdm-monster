@@ -37,6 +37,10 @@ export class User {
   @Column({ type: "varchar", nullable: true, default: null })
   language: string | null;
 
+  // Clock format of the UI ("12h" or "24h"); null = follow the language
+  @Column({ type: "varchar", nullable: true, default: null })
+  timeFormat: string | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

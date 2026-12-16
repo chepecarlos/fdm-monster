@@ -11,6 +11,8 @@ export class UserDto {
   roles: RoleName[];
   /** Preferred UI language (e.g. "es"); null = follow the browser. */
   language: string | null;
+  /** Clock format of the UI ("12h" | "24h"); null = follow the language. */
+  timeFormat: string | null;
   /** True when the principal was authenticated via an API key, not a user login. */
   isApiKey?: boolean;
 }

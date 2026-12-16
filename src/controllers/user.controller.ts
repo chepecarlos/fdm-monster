@@ -21,6 +21,7 @@ import {
   registerUserWithRolesSchema,
   setUserRolesSchema,
   userLanguageSchema,
+  userTimeFormatSchema,
   usernameSchema,
 } from "@/controllers/validation/user-controller.validation";
 import { ParamId } from "@/middleware/param-converter.middleware";
@@ -107,6 +108,22 @@ export class UserController {
 
     const { language } = await validateMiddleware(req, userLanguageSchema);
     const user = await this.userService.setLanguageById(req.user.id, language);
+    res.send(this.userService.toDto(user));
+  }
+
+  /**
+   * Set the clock format of the logged in user (any role, own profile only)
+   * POST /api/v2/user/profile/time-format { timeFormat: "12h" | "24h" | null }
+   */
+  @POST()
+  @route("/profile/time-format")
+  async setProfileTimeFormat(req: Request, res: Response) {
+    if (!req.user?.id || req.user?.isApiKey) {
+      throw new BadRequestException("Only a logged in user can change its time format");
+    }
+
+    const { timeFormat } = await validateMiddleware(req, userTimeFormatSchema);
+    const user = await this.userService.setTimeFormatById(req.user.id, timeFormat);
     res.send(this.userService.toDto(user));
   }
 

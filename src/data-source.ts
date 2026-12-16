@@ -31,6 +31,7 @@ import { AddApiKey1778446203015 } from "@/migrations/1778446203015-AddApiKey";
 import { AddUserLanguage1796860800000 } from "@/migrations/1796860800000-AddUserLanguage";
 import { AddFilamentSettings1796947200000 } from "@/migrations/1796947200000-AddFilamentSettings";
 import { AddNotification1797033600000 } from "@/migrations/1797033600000-AddNotification";
+import { AddUserTimeFormat1797120000000 } from "@/migrations/1797120000000-AddUserTimeFormat";
 
 const databaseFilePath = getDatabaseFilePath();
 
@@ -77,6 +78,7 @@ export const AppDataSource = new DataSource({
     AddUserLanguage1796860800000,
     AddFilamentSettings1796947200000,
     AddNotification1797033600000,
+    AddUserTimeFormat1797120000000,
   ],
   subscribers: [],
 });

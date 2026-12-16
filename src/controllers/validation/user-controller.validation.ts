@@ -33,6 +33,11 @@ export const userLanguageSchema = z.object({
     .nullable(),
 });
 
+// Clock format of the UI; null follows the language (es: 24 h, en: 12 h)
+export const userTimeFormatSchema = z.object({
+  timeFormat: z.enum(["12h", "24h"]).nullable(),
+});
+
 export const usernameSchema = z.object({
   username: z.string().min(AppConstants.DEFAULT_USERNAME_MINLEN).nonempty(),
 });

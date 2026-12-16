@@ -40,5 +40,7 @@ export interface IUserService<Entity = User> {
 
   setLanguageById(userId: number, language: string | null): Promise<User>;
 
+  setTimeFormatById(userId: number, timeFormat: string | null): Promise<User>;
+
   register(input: RegisterUserDto): Promise<Entity>;
 }

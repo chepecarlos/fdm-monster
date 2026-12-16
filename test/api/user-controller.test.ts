@@ -17,6 +17,7 @@ import { IRoleService } from "@/services/interfaces/role-service.interface";
 const defaultRoute = `${AppConstants.apiRoute}/user`;
 const profileRoute = `${defaultRoute}/profile`;
 const profileLanguageRoute = `${defaultRoute}/profile/language`;
+const profileTimeFormatRoute = `${defaultRoute}/profile/time-format`;
 const rolesRoute = `${defaultRoute}/roles`;
 const getRoute = (id: number) => `${defaultRoute}/${id}`;
 const changeUsernameRoute = (id: number) => `${defaultRoute}/${id}/change-username`;
@@ -74,6 +75,28 @@ describe(UserController.name, () => {
     const reset = await auth(request.post(profileLanguageRoute)).send({ language: null });
     expectOkResponse(reset);
     expect(reset.body.language).toBeNull();
+  });
+
+  it("profile time format defaults to null and can be set and reset by the user", async () => {
+    await container.resolve<SettingsStore>(DITokens.settingsStore).setLoginRequired(true);
+    const { token } = await loginTestUser(request, "test123456");
+    const auth = (r: any) => r.set("Authorization", `Bearer ${token}`);
+
+    expect((await auth(request.get(profileRoute)).send()).body.timeFormat).toBeNull();
+
+    const set = await auth(request.post(profileTimeFormatRoute)).send({ timeFormat: "12h" });
+    expectOkResponse(set);
+    expect(set.body.timeFormat).toBe("12h");
+    expect((await auth(request.get(profileRoute)).send()).body.timeFormat).toBe("12h");
+
+    const reset = await auth(request.post(profileTimeFormatRoute)).send({ timeFormat: null });
+    expectOkResponse(reset);
+    expect(reset.body.timeFormat).toBeNull();
+
+    for (const timeFormat of ["12", "am/pm", ""]) {
+      const response = await auth(request.post(profileTimeFormatRoute)).send({ timeFormat });
+      expect(response.statusCode).toBe(400);
+    }
   });
 
   it("rejects invalid profile languages", async () => {

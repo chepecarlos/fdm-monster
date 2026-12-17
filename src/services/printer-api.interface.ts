@@ -48,6 +48,8 @@ export interface FdmCurrentMessageDto {
       name: string;
       path: string;
     };
+    /** Slicer estimate of the whole print in seconds, when the printer knows it */
+    estimatedPrintTime?: number | null;
   };
 }
 

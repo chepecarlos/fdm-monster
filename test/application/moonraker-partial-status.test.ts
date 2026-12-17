@@ -75,4 +75,31 @@ describe("MoonrakerWebsocketAdapter status updates", () => {
 
     expect(emitCurrent).not.toHaveBeenCalled();
   });
+
+  it("sends the slicer estimate of the printing file, read once", async () => {
+    const getServerFileMetadata = vi.fn().mockResolvedValue({ data: { result: { estimated_time: 3994 } } });
+    const adapter = new MoonrakerWebsocketAdapter(
+      (() => logger) as any,
+      { getServerFileMetadata } as any,
+      { emit: vi.fn() } as any,
+      { get: vi.fn().mockReturnValue("false") } as any,
+      "test",
+    );
+    adapter.printerId = 1;
+    (adapter as any).login = { printerURL: "http://u1" };
+    const emitted: any[] = [];
+    vi.spyOn(adapter as any, "emitEvent").mockImplementation(async (name: any, payload: any) => {
+      if (name === "current") emitted.push(payload);
+    });
+    (adapter as any).printerObjects = { eventtime: 1, status: fullStatus() };
+
+    await (adapter as any).onEventMessage(statusUpdate({ print_stats: { print_duration: 700 } }));
+    await vi.waitFor(() => expect(emitted.at(-1).job.estimatedPrintTime).toBe(3994));
+    expect(emitted[0].job.estimatedPrintTime).toBeNull();
+
+    await (adapter as any).onEventMessage(statusUpdate({ print_stats: { print_duration: 701 } }));
+    expect(emitted.at(-1).job.estimatedPrintTime).toBe(3994);
+    expect(getServerFileMetadata).toHaveBeenCalledTimes(1);
+    expect(getServerFileMetadata).toHaveBeenCalledWith({ printerURL: "http://u1" }, "Microfono_PLA_1h7m.gcode");
+  });
 });

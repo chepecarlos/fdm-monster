@@ -107,6 +107,9 @@ export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter imple
   login: LoginDto;
   printerId?: number;
   refreshPrinterObjectsInterval?: NodeJS.Timeout;
+  // Slicer estimate (seconds) per file name, read once from the file metadata; null = the file has none
+  fileEstimates = new Map<string, number | null>();
+  private fileEstimatesLoading = new Set<string>();
   consecutiveQueryFailures = 0;
   /** Closed on purpose (printer disabled, deleted or reconnected by the server): not reopened by itself */
   private closedByServer = false;
@@ -442,6 +445,39 @@ export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter imple
     }
   }
 
+  /**
+   * Slicer estimate of a file, from the cache. The first time a file is seen its metadata is read in the background
+   * and the current state is sent again once it is known. Without it the UI can only extrapolate from the progress,
+   * which right after the start (heating, first layer) gives many hours for a one hour print.
+   */
+  fileEstimateOf(filename: string): number | null {
+    if (this.fileEstimates.has(filename)) return this.fileEstimates.get(filename) ?? null;
+    if (!this.fileEstimatesLoading.has(filename) && this.login) {
+      this.fileEstimatesLoading.add(filename);
+      void this.loadFileEstimate(filename);
+    }
+    return null;
+  }
+
+  private async loadFileEstimate(filename: string) {
+    try {
+      const response = await this.moonrakerClient.getServerFileMetadata(this.login, encodeURI(filename));
+      const seconds = Number(response?.data?.result?.estimated_time);
+      if (this.fileEstimates.size > 50) this.fileEstimates.clear();
+      this.fileEstimates.set(filename, Number.isFinite(seconds) && seconds > 0 ? seconds : null);
+      if (this.printerObjects?.status?.print_stats?.filename === filename) {
+        await this.emitCurrentEvent(this.printerObjects);
+      }
+    } catch (e) {
+      // Without an estimate for now; tried again after a minute
+      this.logger.warn(`Could not read the slicer estimate of '${filename}': ${(e as Error)?.message}`);
+      this.fileEstimates.set(filename, null);
+      setTimeout(() => this.fileEstimates.delete(filename), 60_000).unref?.();
+    } finally {
+      this.fileEstimatesLoading.delete(filename);
+    }
+  }
+
   private async emitCurrentEvent(printerObject: PrinterObjectsQueryDto<SubscriptionType | null>) {
     const originalKlipperObjects = printerObject.status;
 
@@ -498,6 +534,8 @@ export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter imple
       completion = (originalKlipperObjects.display_status?.progress ?? 0) * 100.0;
     }
 
+    const estimatedPrintTime = filename ? this.fileEstimateOf(filename) : null;
+
     const currentMessage: FdmCurrentMessageDto = {
       progress: {
         printTime,
@@ -513,6 +551,7 @@ export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter imple
           name: filename,
           path: filename,
         },
+        estimatedPrintTime,
       },
     };
 

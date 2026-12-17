@@ -45,6 +45,10 @@ License: AGPL-3.0, like FDM Monster.
 | Notifications: the same finished, failed or cancelled print of a printer is reported once a minute at most | Pending |
 | Phones: a bottom navigation bar (Home, Printers, Queue with its count, Files, More) and a compact top bar with the page title and the printers at a glance | Pending |
 | The queue no longer fails with "e.split is not a function" on files whose filament types are stored as a list (Snapmaker Orca) | Pending |
+| Moonraker / Klipper printers (Snapmaker U1) no longer look idle while printing: partial status updates kept replacing the print state and file name | Pending |
+| Moonraker printers send the slicer estimate of the printing file, so the time left is right from the start of a print | Pending |
+| Queue timeline: the time left of a print uses the slicer estimate instead of OctoPrint's guess, which keeps climbing without a G-code analysis; the queue count refreshes right after sending or removing a job | Pending |
+| Settings → Account: clock format (automatic, 12-hour or 24-hour) and language, saved per user so they follow the user to every device | Pending |
 
 ## Usage
 
@@ -53,7 +57,7 @@ Same as the official image, only the image name changes:
 ```yaml
 services:
   fdm-monster:
-    image: chepecarlos/fdm-monster:2.1.1-fork.10   # instead of fdmmonster/fdm-monster:2.1.1
+    image: chepecarlos/fdm-monster:2.1.1-fork.11   # instead of fdmmonster/fdm-monster:2.1.1
     restart: unless-stopped
     ports:
       - "4000:4000"

@@ -76,6 +76,24 @@ export const REOPEN_DELAY_MS = 10 * 1000;
  */
 export const SILENT_SOCKET_MS = 60 * 1000;
 
+/**
+ * Moonraker status updates only carry the fields that changed, e.g. `print_stats: { print_duration }` while printing.
+ * Merge them into each Klipper object instead of replacing it, so the print state and file name are not lost.
+ * Only known objects are updated.
+ */
+export function mergeKlipperStatus<T extends Record<string, any>>(status: T, update: Record<string, any>): T {
+  const merged: Record<string, any> = { ...status };
+  for (const [key, value] of Object.entries(update ?? {})) {
+    if (!(key in status)) continue;
+    const current = merged[key];
+    merged[key] =
+      value && typeof value === "object" && !Array.isArray(value) && current && typeof current === "object"
+        ? { ...current, ...value }
+        : value;
+  }
+  return merged as T;
+}
+
 export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter implements IWebsocketAdapter {
   readonly printerType = 1;
   socketState: SocketState = SOCKET_STATE.unopened;
@@ -329,14 +347,18 @@ export class MoonrakerWebsocketAdapter extends WebsocketRpcExtendedAdapter imple
 
       const [data, eventtime] = (event as NotifyStatusUpdate<SubscriptionType>).params!;
 
-      const subState = Object.keys(data)[0] as keyof SubscriptionType;
-      if (Object.keys((this.printerObjects as PrinterObjectsQueryDto<SubscriptionType>).status).includes(subState)) {
-        this.printerObjects.status = { ...this.printerObjects.status, ...data };
-        this.printerObjects.eventtime = eventtime;
-        await this.emitCurrentEvent(this.printerObjects);
-      } else {
-        this.logger.warn(`Substate ${subState} unknown`);
+      const status = this.printerObjects?.status;
+      if (!status) {
+        // No full query yet (or Klipper not ready): the next query brings the complete state
+        return;
       }
+      const unknown = Object.keys(data).filter((key) => !(key in status));
+      if (unknown.length) {
+        this.logger.warn(`Substate ${unknown.join(", ")} unknown`);
+      }
+      this.printerObjects.status = mergeKlipperStatus(status, data);
+      this.printerObjects.eventtime = eventtime;
+      await this.emitCurrentEvent(this.printerObjects);
       return;
     }
 

@@ -199,6 +199,20 @@ export class PrintJobService implements IPrintJobService {
       );
     }
 
+    // A job sent by the queue: any other job of this printer still marked printing never got its end
+    // (missed event, server restart). Close it at its last update instead of leaving it printing forever.
+    if (jobId) {
+      const stale = await this.printJobRepository.find({ where: { printerId, status: "PRINTING" } });
+      for (const old of stale.filter((j) => j.id !== jobId)) {
+        old.status = "UNKNOWN";
+        old.statusReason =
+          "Print state unknown - a new job was sent to the printer while this one was still marked as printing.";
+        old.endedAt = old.updatedAt ?? new Date();
+        await this.printJobRepository.save(old);
+        this.logger.warn(`Printer ${printerId} got job ${jobId} while job ${old.id} was PRINTING: marked it UNKNOWN`);
+      }
+    }
+
     let job: PrintJob | null;
     if (jobId) {
       job = await this.printJobRepository.findOne({ where: { id: jobId } });

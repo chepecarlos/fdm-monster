@@ -54,4 +54,63 @@ describe(PrinterEventsCache.name, () => {
     expect(printJobService.markFinished).toHaveBeenCalledTimes(1);
     expect(printJobService.markFailed).toHaveBeenCalledWith(4, "box.gcode", "Error");
   });
+
+  const octoPrintEvent = (type: string, payload: any) =>
+    (cache as any).onOctoPrintSocketMessage({ printerId: 4, event: "event", payload: { type, payload } });
+
+  it("closes an OctoPrint job on its PrintDone event", async () => {
+    await octoPrintEvent("PrintDone", { name: "box.gcode", path: "box.gcode", time: 60 });
+
+    expect(printJobService.markFinished).toHaveBeenCalledWith(4, "box.gcode");
+  });
+
+  it("fails an OctoPrint job once when it is cancelled", async () => {
+    await octoPrintEvent("PrintCancelled", { path: "box.gcode" });
+    await octoPrintEvent("PrintFailed", { path: "box.gcode", reason: "cancelled" });
+    await octoPrintEvent("PrintFailed", { path: "other.gcode", reason: "error" });
+
+    expect(printJobService.markFailed).toHaveBeenCalledTimes(2);
+    expect(printJobService.markFailed).toHaveBeenCalledWith(4, "box.gcode", "Cancelled");
+    expect(printJobService.markFailed).toHaveBeenCalledWith(4, "other.gcode", "Error");
+  });
+
+  // The Moonraker adapter sends the Klipper objects themselves as the notify_status_update payload
+  const klipper = (state: string, progress: number) =>
+    (cache as any).onMoonrakerSocketMessage({
+      printerId: 6,
+      event: "notify_status_update",
+      payload: { print_stats: { state, filename: "Microfono.gcode" }, display_status: { progress } },
+    });
+
+  it("follows a Klipper print from start to end, closing it once", async () => {
+    await klipper("printing", 0.5);
+    expect(printJobService.markStarted).toHaveBeenCalledWith(6, "Microfono.gcode", "CoreOne");
+    expect(printJobService.markProgress).toHaveBeenCalledWith(6, "Microfono.gcode", 50);
+
+    // Klipper keeps reporting "complete" until the next print
+    await klipper("complete", 1);
+    await klipper("complete", 1);
+    await klipper("complete", 1);
+    expect(printJobService.markFinished).toHaveBeenCalledTimes(1);
+    expect(printJobService.markFinished).toHaveBeenCalledWith(6, "Microfono.gcode");
+  });
+
+  it("fails a cancelled Klipper print once", async () => {
+    await klipper("printing", 0.2);
+    await klipper("cancelled", 0.2);
+    await klipper("cancelled", 0.2);
+
+    expect(printJobService.markFailed).toHaveBeenCalledTimes(1);
+    expect(printJobService.markFailed).toHaveBeenCalledWith(6, "Microfono.gcode", "cancelled");
+  });
+
+  it("ignores the FDM Monster summary of a Klipper printer", async () => {
+    await (cache as any).onMoonrakerSocketMessage({
+      printerId: 6,
+      event: "current",
+      payload: { state: { flags: { printing: true } }, job: { file: { name: "Microfono.gcode" } } },
+    });
+
+    expect(printJobService.markStarted).not.toHaveBeenCalled();
+  });
 });

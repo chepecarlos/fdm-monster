@@ -23,6 +23,9 @@ export type PrinterEventsCacheDto = Record<WsMessageWithoutEventAndPlugin, any>;
 export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
   private readonly logger: LoggerService;
 
+  // Last Klipper print state per printer, to close a job once when the print ends
+  private klipperStates = new Map<number, string>();
+
   constructor(
     private readonly eventEmitter2: EventEmitter2,
     loggerFactory: ILoggerFactory,
@@ -123,6 +126,9 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
 
   private async onOctoPrintSocketMessage(e: OctoPrintEventDto) {
     const printerId = e.printerId;
+    if ((e.event as string) === "event" && (e.payload as any)?.type) {
+      return await this.onOctoPrintPrintEvent(printerId, e.payload as any);
+    }
     if (e.event === messages.current && e.payload) {
       const payload = e.payload as CurrentMessageDto;
 
@@ -189,6 +195,27 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
     }
   }
 
+  /**
+   * OctoPrint's own print events. The "finishing" flag of the current message lasts very little and is often missed,
+   * which left finished prints as PRINTING forever: PrintDone, PrintFailed and PrintCancelled close the job too.
+   */
+  private async onOctoPrintPrintEvent(printerId: number, event: { type: string; payload?: any }) {
+    const filePath = event.payload?.path ?? event.payload?.name;
+    if (!filePath) return;
+
+    if (event.type === "PrintDone") {
+      const job = await this.printJobService.markFinished(printerId, filePath);
+      if (job) {
+        await this.printerThumbnailCache.handleJobCompleted(printerId, job.id);
+      }
+    } else if (event.type === "PrintCancelled") {
+      await this.printJobService.markFailed(printerId, filePath, "Cancelled");
+    } else if (event.type === "PrintFailed" && event.payload?.reason !== "cancelled") {
+      // A cancel sends PrintCancelled and then PrintFailed with reason "cancelled": handled above
+      await this.printJobService.markFailed(printerId, filePath, "Error");
+    }
+  }
+
   private async onMoonrakerSocketMessage(
     e: MoonrakerEventDto<MR_WsMessage, PrinterObjectsQueryDto<SubscriptionType | null>>,
   ) {
@@ -198,10 +225,16 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
     if ([messages.notify_status_update, messages.current].includes(eventType as any)) {
       await this.setEvent(printerId, eventType as "notify_status_update" | "current", e.payload);
       const payload = e.payload as any;
-      const status = payload?.status ?? payload?.result ?? {};
+      // notify_status_update carries the Klipper objects themselves (print_stats, display_status, ...);
+      // "current" is the FDM Monster summary and has no print_stats
+      const status = payload?.print_stats ? payload : (payload?.status ?? payload?.result ?? {});
       const filename = status?.print_stats?.filename;
       const progress = status?.display_status?.progress ?? status?.print_stats?.progress;
       const state = status?.print_stats?.state;
+      // Klipper stays "complete" (or "cancelled", "error") until the next print: act on the change only
+      const previousState = this.klipperStates.get(printerId);
+      if (state) this.klipperStates.set(printerId, state);
+      const stateChanged = previousState !== state;
       if (state === "printing" && filename) {
         const printerName = await this.getPrinterName(printerId);
         const job = await this.printJobService.markStarted(printerId, filename, printerName);
@@ -218,7 +251,7 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
       if (typeof progress === "number" && filename) {
         await this.printJobService.markProgress(printerId, filename, Math.round(progress * 100));
       }
-      if (["complete", "cancelled", "error"].includes(state) && filename) {
+      if (["complete", "cancelled", "error"].includes(state) && filename && stateChanged) {
         if (state === "complete") {
           const job = await this.printJobService.markFinished(printerId, filename);
           // Update printer thumbnail from completed job

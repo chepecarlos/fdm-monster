@@ -34,6 +34,22 @@ describe("PrintJobService", () => {
       expect(finished?.endedAt).toBeTruthy();
     });
 
+    it("a job sent by the queue closes the jobs of that printer left printing", async () => {
+      const printer = await createTestPrinter(testRequest);
+      const stuck = await service.markStarted(printer.id, "stuck.gcode");
+      const pending = await service.createPendingJob(printer.id, "queued.gcode", {
+        gcodePrintTimeSeconds: 600,
+      } as any);
+
+      const sent = await service.handlePrintStarted(printer.id, "queued.gcode", pending.id);
+      expect(sent.id).toBe(pending.id);
+      expect(sent.status).toBe("PRINTING");
+
+      const closed = await service.getJobByIdOrFail(stuck.id);
+      expect(closed.status).toBe("UNKNOWN");
+      expect(closed.endedAt).toBeTruthy();
+    });
+
     it("sets FAILED with reason on cancel", async () => {
       const printer = await createTestPrinter(testRequest);
       const fileName = "cancel.gcode";

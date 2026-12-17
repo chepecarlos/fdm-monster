@@ -49,6 +49,9 @@ License: AGPL-3.0, like FDM Monster.
 | Moonraker printers send the slicer estimate of the printing file, so the time left is right from the start of a print | Pending |
 | Queue timeline: the time left of a print uses the slicer estimate instead of OctoPrint's guess, which keeps climbing without a G-code analysis; the queue count refreshes right after sending or removing a job | Pending |
 | Settings → Account: clock format (automatic, 12-hour or 24-hour) and language, saved per user so they follow the user to every device | Pending |
+| Print jobs are closed when they end: finished, failed and cancelled prints of Moonraker / Klipper printers (Snapmaker U1) and of OctoPrint (its print events) no longer stay "printing"; a job sent from the queue closes older jobs of that printer left printing | Pending |
+| Print Jobs timeline also shows the past (12 h to 7 days): every print colored by its result, a summary of printed and idle hours, the details of a print against the slicer estimate, and "Print again" to queue the same file | Pending |
+| The queue dialog keeps its buttons visible with many printers and has a printer search | Pending |
 
 ## Usage
 
@@ -57,7 +60,7 @@ Same as the official image, only the image name changes:
 ```yaml
 services:
   fdm-monster:
-    image: chepecarlos/fdm-monster:2.1.1-fork.11   # instead of fdmmonster/fdm-monster:2.1.1
+    image: chepecarlos/fdm-monster:2.1.1-fork.12   # instead of fdmmonster/fdm-monster:2.1.1
     restart: unless-stopped
     ports:
       - "4000:4000"

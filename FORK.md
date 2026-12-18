@@ -53,6 +53,7 @@ License: AGPL-3.0, like FDM Monster.
 | Print Jobs timeline also shows the past (12 h to 7 days): every print colored by its result, a summary of printed and idle hours, the details of a print against the slicer estimate, and "Print again" to queue the same file | Pending |
 | The queue dialog keeps its buttons visible with many printers and has a printer search | Pending |
 | Uploading a file whose name already exists replaces it, like OctoPrint: names are unique per folder, so PrusaSlicer no longer gets "409 already exists" when sending a file again or when the same name is in another folder; queued and past jobs move to the new file | Pending |
+| Lighter on the server: the state messages printers send several times per second no longer reprocess the print job and its thumbnail every time (fork.12 and fork.13 kept the server at 100 % CPU with Klipper printers printing); an edited Moonraker printer reconnects instead of staying silent until a restart | Pending |
 
 ## Usage
 
@@ -61,7 +62,7 @@ Same as the official image, only the image name changes:
 ```yaml
 services:
   fdm-monster:
-    image: chepecarlos/fdm-monster:2.1.1-fork.13   # instead of fdmmonster/fdm-monster:2.1.1
+    image: chepecarlos/fdm-monster:2.1.1-fork.14   # instead of fdmmonster/fdm-monster:2.1.1
     restart: unless-stopped
     ports:
       - "4000:4000"

@@ -32,6 +32,7 @@ import { AddUserLanguage1796860800000 } from "@/migrations/1796860800000-AddUser
 import { AddFilamentSettings1796947200000 } from "@/migrations/1796947200000-AddFilamentSettings";
 import { AddNotification1797033600000 } from "@/migrations/1797033600000-AddNotification";
 import { AddUserTimeFormat1797120000000 } from "@/migrations/1797120000000-AddUserTimeFormat";
+import { AddPrinterModel1797206400000 } from "@/migrations/1797206400000-AddPrinterModel";
 
 const databaseFilePath = getDatabaseFilePath();
 
@@ -79,6 +80,7 @@ export const AppDataSource = new DataSource({
     AddFilamentSettings1796947200000,
     AddNotification1797033600000,
     AddUserTimeFormat1797120000000,
+    AddPrinterModel1797206400000,
   ],
   subscribers: [],
 });

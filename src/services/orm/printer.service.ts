@@ -48,6 +48,7 @@ export class PrinterService extends BaseService(Printer, PrinterDto, CreatePrint
       password: entity.password,
       printerURL: entity.printerURL,
       printerType: entity.printerType as PrinterType,
+      printerModel: entity.printerModel ?? null,
     };
   }
 
@@ -78,11 +79,13 @@ export class PrinterService extends BaseService(Printer, PrinterDto, CreatePrint
       partial.printerURL = normalizeUrl(partial.printerURL, { defaultProtocol: defaultHttpProtocol });
     }
     Object.assign(printer, partial);
-    const { printerURL, apiKey, enabled, name, printerType, password, username } = await validateInput(
+    const { printerURL, apiKey, enabled, name, printerType, password, username, printerModel } = await validateInput(
       printer,
       createPrinterSchema,
     );
 
+    // The cache is refreshed from this object, so it must hold the saved (trimmed) model
+    printer.printerModel = printerModel?.length ? printerModel : null;
     const updatedPrinter = await super.update(printerId, {
       printerURL,
       name,
@@ -91,6 +94,7 @@ export class PrinterService extends BaseService(Printer, PrinterDto, CreatePrint
       printerType,
       password: password ?? undefined,
       username: username ?? undefined,
+      printerModel: printer.printerModel,
     });
     this.eventEmitter2.emit(printerEvents.printerUpdated, { printer } satisfies PrinterUpdatedEvent);
     return updatedPrinter;

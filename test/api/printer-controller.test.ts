@@ -205,6 +205,27 @@ describe(PrinterController.name, () => {
     });
   });
 
+  it("should save, keep and clear the printer model", async () => {
+    const printer = await createTestPrinter(request);
+    const base = { printerURL: "https://test.com/", apiKey, enabled: false, name: "model-test", printerType: MoonrakerType };
+
+    const withModel = await request
+      .patch(updateRoute(printer.id))
+      .query("forceSave=true")
+      .send({ ...base, printerModel: "  Snapmaker U1 " });
+    expectOkResponse(withModel, { printerModel: "Snapmaker U1" });
+
+    // A patch without the field keeps the model
+    const kept = await request.patch(updateRoute(printer.id)).query("forceSave=true").send(base);
+    expectOkResponse(kept, { printerModel: "Snapmaker U1" });
+
+    const cleared = await request
+      .patch(updateRoute(printer.id))
+      .query("forceSave=true")
+      .send({ ...base, printerModel: "" });
+    expectOkResponse(cleared, { printerModel: null });
+  });
+
   it("should invalidate empty test printer connection", async () => {
     const res = await request.post(testPrinterRoute).send();
     expectInvalidResponse(res, [

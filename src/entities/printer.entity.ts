@@ -38,6 +38,10 @@ export class Printer {
   @Column({ type: "varchar", nullable: true })
   disabledReason: string | null;
 
+  // Machine model chosen by the user (e.g. "COREONE", "Snapmaker U1"), compared with the file's slicer printerModel
+  @Column({ type: "varchar", nullable: true, default: null })
+  printerModel: string | null;
+
   @Column({
     nullable: true,
   })

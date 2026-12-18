@@ -73,6 +73,7 @@ export const importPrintersFloorsYamlSchema = z.object({
         id: numberOrStringIdValidator,
         printerURL: printerUrlValidator,
         printerType: printerTypeValidator,
+        printerModel: z.string().nullable().optional(),
         apiKey: printerApiKeyValidator,
         username: printerUsernameValidator.optional(),
         password: printerPasswordValidator.optional(),

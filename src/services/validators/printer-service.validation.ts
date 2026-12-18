@@ -17,6 +17,7 @@ export const printerDisabledReasonValidator = z.string().nullable();
 export const printerUrlValidator = z.string().url();
 export const printerTypeValidator = z.nativeEnum(PrinterTypesEnum);
 export const printerDateAddedValidator = z.number().optional();
+export const printerModelValidator = z.string().trim().max(64).nullable().optional();
 
 const prusaLinkAuthSchema = z.object({
   username: printerUsernameValidator,
@@ -33,6 +34,7 @@ const basePrinterSchema = z
     password: printerPasswordValidator.optional(),
     enabled: printerEnabledValidator.optional(),
     name: printerNameValidator,
+    printerModel: printerModelValidator,
   })
   .strip();
 

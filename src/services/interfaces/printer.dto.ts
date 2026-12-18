@@ -18,4 +18,5 @@ export class PrinterDto {
   password?: string;
   printerURL: string;
   printerType: number;
+  printerModel?: string | null;
 }

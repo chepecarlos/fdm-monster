@@ -536,6 +536,7 @@ export class YamlService {
           disabledReason: p.disabledReason,
           enabled: p.enabled,
           printerType: p.printerType,
+          printerModel: p.printerModel,
           dateAdded: p.dateAdded,
           name: p.name,
           printerURL: p.printerURL,

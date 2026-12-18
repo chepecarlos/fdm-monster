@@ -74,10 +74,13 @@ export class SlicerCompatController {
 
       const file = files[0];
 
-      await this.fileStorageService.validateUniqueFilename(file.originalname);
+      // PrusaSlicer sends the folder typed before the file name ("Folder/file.gcode") in the "path" field
+      const folder = normalizeSlicerUploadPath(req.body?.path);
+      // Like OctoPrint, uploading a name that already exists in the same folder replaces that file
+      const replacedFileId = await this.fileStorageService.findSameNameInFolder(file.originalname, folder);
 
       const fileHash = await this.fileStorageService.calculateFileHash(file.path);
-      const fileStorageId = await this.fileStorageService.saveFile(file, fileHash);
+      const fileStorageId = await this.fileStorageService.saveFile(file, fileHash, folder);
       const filePath = this.fileStorageService.getFilePath(fileStorageId);
 
       let metadata: any = {};
@@ -102,13 +105,19 @@ export class SlicerCompatController {
         this.logger.error(`Failed to analyze uploaded file: ${analysisError}`);
       }
 
-      // PrusaSlicer sends the folder typed before the file name ("Folder/file.gcode") in the "path" field
-      const folder = normalizeSlicerUploadPath(req.body?.path);
       if (folder) {
         try {
           await this.fileStorageService.updateFileMetadata(fileStorageId, { path: folder });
         } catch (folderError) {
           this.logger.error(`Could not place uploaded file in folder "${folder}": ${folderError}`);
+        }
+      }
+
+      if (replacedFileId && replacedFileId !== fileStorageId) {
+        try {
+          await this.fileStorageService.replaceFile(replacedFileId, fileStorageId);
+        } catch (replaceError) {
+          this.logger.error(`Could not replace the older file ${replacedFileId}: ${replaceError}`);
         }
       }
 

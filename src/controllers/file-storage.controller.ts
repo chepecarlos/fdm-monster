@@ -11,6 +11,7 @@ import { FileAnalysisService } from "@/services/file-analysis.service";
 import { BadRequestException, ConflictException } from "@/exceptions/runtime.exceptions";
 import { copyFileSync, existsSync, unlinkSync } from "node:fs";
 import { extname } from "node:path";
+import { normalizeSlicerUploadPath } from "@/services/virtual-directory.utils";
 import { validateInput } from "@/handlers/validators";
 import {
   batchUpdateFileMetadataSchema,
@@ -409,7 +410,9 @@ export class FileStorageController {
     }
 
     const file = files[0];
-    await this.fileStorageService.validateUniqueFilename(file.originalname);
+    // Optional virtual folder to upload into; like OctoPrint, a name that already exists in that folder is replaced
+    const folder = normalizeSlicerUploadPath(req.body?.path);
+    const replacedFileId = await this.fileStorageService.findSameNameInFolder(file.originalname, folder);
 
     const ext = extname(file.originalname);
     const tempPathWithExt = file.path + ext;
@@ -422,7 +425,7 @@ export class FileStorageController {
       const analysisResult = await this.fileAnalysisService.analyzeFile(tempPathWithExt);
       const { metadata, thumbnails } = analysisResult;
 
-      const fileStorageId = await this.fileStorageService.saveFile(file, fileHash);
+      const fileStorageId = await this.fileStorageService.saveFile(file, fileHash, folder);
       this.logger.log(`Saved ${file.originalname} as ${fileStorageId}`);
 
       const thumbnailMetadata =
@@ -435,10 +438,19 @@ export class FileStorageController {
         file.originalname,
         thumbnailMetadata,
       );
+      if (folder) {
+        await this.fileStorageService.updateFileMetadata(fileStorageId, { path: folder });
+      }
+      const replaced = replacedFileId && replacedFileId !== fileStorageId;
+      if (replaced) {
+        await this.fileStorageService.replaceFile(replacedFileId, fileStorageId);
+      }
 
       res.send({
-        message: "File uploaded successfully",
+        message: replaced ? "File uploaded, replacing the file with the same name" : "File uploaded successfully",
         fileStorageId,
+        path: folder || undefined,
+        replacedFileStorageId: replaced ? replacedFileId : undefined,
         fileName: file.originalname,
         fileSize: file.size,
         fileHash,

@@ -6,6 +6,7 @@ import { SettingsStore } from "@/state/settings.store";
 describe("SlicerCompatController", () => {
   let testRequest: any;
   let fileStorageService: FileStorageService;
+  let replaceFileSpy: ReturnType<typeof vi.spyOn>;
   let settingsStore: SettingsStore;
   let validApiKey: string;
   const baseRoute = "/api";
@@ -96,13 +97,17 @@ M140 S0
 
     // Mock file storage to prevent actual file writes
     let mockFileIdCounter = 0;
-    const uploadedFilenames: Map<string, string> = new Map(); // Track uploaded filenames
+    const uploadedFilenames: Map<string, string> = new Map(); // Track uploaded "folder/filename" → id
 
-    vi.spyOn(fileStorageService, "saveFile").mockImplementation(async (file) => {
+    vi.spyOn(fileStorageService, "saveFile").mockImplementation(async (file, _hash, folder) => {
       const fileId = `mock-file-id-${++mockFileIdCounter}`;
-      uploadedFilenames.set(file.originalname, fileId);
+      uploadedFilenames.set(`${folder || ""}/${file.originalname}`, fileId);
       return fileId;
     });
+    vi.spyOn(fileStorageService, "findSameNameInFolder").mockImplementation(
+      async (filename: string, folder?: string) => uploadedFilenames.get(`${folder || ""}/${filename}`) ?? null,
+    );
+    replaceFileSpy = vi.spyOn(fileStorageService, "replaceFile").mockResolvedValue(0);
     vi.spyOn(fileStorageService, "calculateFileHash").mockResolvedValue("mock-hash-abc123");
     vi.spyOn(fileStorageService, "getFilePath").mockImplementation((id: string) => `/mock/path/${id}`);
     vi.spyOn(fileStorageService, "findDuplicateByOriginalFileName").mockImplementation(async (filename: string) => {
@@ -350,22 +355,29 @@ G1 X20 Y20 E5 F1500
       expect(res.body.files.local.refs.resource).toContain("/api/files/local/");
     });
 
-    it("should reject duplicate filename uploads", async () => {
+    it("should replace a file uploaded again with the same name in the same folder, like OctoPrint", async () => {
       const filename = "duplicate-test.gcode";
-      const content1 = "G28\nG1 X10 Y10\n";
-      const content2 = "G28\nG1 X20 Y20\n";
 
-      const res1 = await uploadFile(filename, content1);
+      const res1 = await uploadFile(filename, "G28\nG1 X10 Y10\n");
       expect(res1.status).toBe(201);
-      expect(res1.body.done).toBe(true);
+      const firstId = res1.body._fdmMonster.fileStorageId;
 
-      const res2 = await uploadFile(filename, content2);
-      expect(res2.status).toBe(409);
-      expect(res2.body).toHaveProperty("error");
-      expect(res2.body.error).toContain("already exists");
-      expect(res2.body.error).toContain(filename);
-      expect(res2.body).toHaveProperty("existingResourceId");
-      expect(res2.body.existingResourceId).toBeDefined();
+      replaceFileSpy.mockClear();
+      const res2 = await uploadFile(filename, "G28\nG1 X20 Y20\n");
+      expect(res2.status).toBe(201);
+      expect(replaceFileSpy).toHaveBeenCalledWith(firstId, res2.body._fdmMonster.fileStorageId);
+    });
+
+    it("should keep a file with the same name in another folder", async () => {
+      const filename = "same-name-other-folder.gcode";
+
+      const res1 = await uploadFile(filename, SIMPLE_GCODE, { path: "FolderA" });
+      expect(res1.status).toBe(201);
+
+      replaceFileSpy.mockClear();
+      const res2 = await uploadFile(filename, SIMPLE_GCODE, { path: "FolderB" });
+      expect(res2.status).toBe(201);
+      expect(replaceFileSpy).not.toHaveBeenCalled();
     });
   });
 

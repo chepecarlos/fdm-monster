@@ -20,7 +20,7 @@ import {
 } from "./virtual-directory.utils";
 
 export interface IFileStorageService {
-  saveFile(file: Express.Multer.File, fileHash?: string): Promise<string>;
+  saveFile(file: Express.Multer.File, fileHash?: string, folder?: string): Promise<string>;
   getFile(fileStorageId: string): Promise<Buffer>;
   deleteFile(fileStorageId: string): Promise<void>;
   getFilePath(fileStorageId: string): string;
@@ -38,6 +38,8 @@ export interface IFileStorageService {
   hasMetadata(fileStorageId: string): Promise<boolean>;
   getDeterministicId(fileHash: string, fileName: string): string;
   findDuplicateByOriginalFileName(originalFileName: string): Promise<{ fileStorageId: string; metadata: any } | null>;
+  findSameNameInFolder(originalFileName: string, folder?: string): Promise<string | null>;
+  replaceFile(oldFileStorageId: string, newFileStorageId: string): Promise<number>;
   saveThumbnails(
     fileStorageId: string,
     thumbnails: Array<{ data?: string; format?: string; width?: number; height?: number }>,
@@ -153,13 +155,14 @@ export class FileStorageService implements IFileStorageService {
     }
   }
 
-  async saveFile(file: Express.Multer.File, fileHash?: string): Promise<string> {
+  async saveFile(file: Express.Multer.File, fileHash?: string, folder?: string): Promise<string> {
     const fileExt = extname(file.originalname).toLowerCase();
 
     let fileId: string;
     if (fileHash) {
+      // The folder is part of the id, so the same file can be kept in two folders (the root keeps the old ids)
       const nameHash = createHash("sha256")
-        .update(fileHash + file.originalname)
+        .update(fileHash + (folder ? `${folder}/` : "") + file.originalname)
         .digest("hex")
         .substring(0, 32);
       fileId = `${nameHash.substring(0, 8)}-${nameHash.substring(8, 12)}-${nameHash.substring(12, 16)}-${nameHash.substring(16, 20)}-${nameHash.substring(20, 32)}`;
@@ -295,6 +298,35 @@ export class FileStorageService implements IFileStorageService {
       where: { fileHash },
       order: { createdAt: "DESC" },
     });
+  }
+
+  /**
+   * The stored file with this name in this virtual folder ("" or undefined: the root), like OctoPrint a name is
+   * unique per folder. Used on upload to replace the older file.
+   */
+  async findSameNameInFolder(originalFileName: string, folder?: string): Promise<string | null> {
+    const wanted = folder || "";
+    const files = await this.listAllFiles();
+    const match = files.find(
+      (f) => f.metadata?._originalFileName === originalFileName && (f.metadata?._path || "") === wanted,
+    );
+    return match?.fileStorageId ?? null;
+  }
+
+  /**
+   * An upload replaced a file with the same name in the same folder: print jobs (queued or past) now use the new
+   * file and the old one is deleted. Returns how many jobs were moved to the new file.
+   */
+  async replaceFile(oldFileStorageId: string, newFileStorageId: string): Promise<number> {
+    if (!oldFileStorageId || oldFileStorageId === newFileStorageId) return 0;
+    const result = await this.printJobRepository.update(
+      { fileStorageId: oldFileStorageId },
+      { fileStorageId: newFileStorageId },
+    );
+    await this.deleteFile(oldFileStorageId);
+    const moved = result.affected ?? 0;
+    this.logger.log(`Replaced file ${oldFileStorageId} by ${newFileStorageId} (${moved} print job(s) updated)`);
+    return moved;
   }
 
   async findDuplicateByOriginalFileName(originalFileName: string): Promise<{

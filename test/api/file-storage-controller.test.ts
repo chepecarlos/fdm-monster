@@ -13,6 +13,7 @@ import { Test } from "supertest";
 describe("FileStorageController", () => {
   let testRequest: TestAgent<Test>;
   let fileStorageService: FileStorageService;
+  let replaceFileSpy: ReturnType<typeof vi.spyOn>;
 
   const baseRoute = AppConstants.apiRoute + "/file-storage";
   const SIMPLE_GCODE = "G28\nG1 X10 Y10\n";
@@ -33,11 +34,15 @@ describe("FileStorageController", () => {
     fileStorageService = container.resolve<FileStorageService>(DITokens.fileStorageService);
     uploadedFilenames = new Map();
 
-    vi.spyOn(fileStorageService, "saveFile").mockImplementation(async (file) => {
+    vi.spyOn(fileStorageService, "saveFile").mockImplementation(async (file, _hash, folder) => {
       const fileId = `mock-file-id-${++mockFileIdCounter}`;
-      uploadedFilenames.set(file.originalname, fileId);
+      uploadedFilenames.set(`${folder || ""}/${file.originalname}`, fileId);
       return fileId;
     });
+    vi.spyOn(fileStorageService, "findSameNameInFolder").mockImplementation(
+      async (filename: string, folder?: string) => uploadedFilenames.get(`${folder || ""}/${filename}`) ?? null,
+    );
+    replaceFileSpy = vi.spyOn(fileStorageService, "replaceFile").mockResolvedValue(0);
 
     vi.spyOn(fileStorageService, "calculateFileHash").mockResolvedValue("mock-hash-abc123");
     vi.spyOn(fileStorageService, "getFilePath").mockImplementation((id: string) => `/mock/path/${id}`);
@@ -172,17 +177,17 @@ describe("FileStorageController", () => {
       expectInvalidResponse(res);
     });
 
-    it("should reject duplicate filename uploads", async () => {
+    it("should replace a file uploaded again with the same name", async () => {
       const filename = "duplicate-storage.gcode";
 
       const res1 = await uploadFile(filename, SIMPLE_GCODE);
       expectOkResponse(res1);
 
+      replaceFileSpy.mockClear();
       const res2 = await uploadFile(filename, "G28\nG1 X20 Y20\n");
-      expect(res2.status).toBe(409);
-      expect(res2.body.error).toContain("already exists");
-      expect(res2.body.error).toContain(filename);
-      expect(res2.body.existingResourceId).toBeDefined();
+      expectOkResponse(res2);
+      expect(res2.body.replacedFileStorageId).toBe(res1.body.fileStorageId);
+      expect(replaceFileSpy).toHaveBeenCalledWith(res1.body.fileStorageId, res2.body.fileStorageId);
     });
 
     it("should accept .3mf files", async () => {
@@ -223,7 +228,7 @@ describe("FileStorageController", () => {
         const res = await uploadFile(name, SIMPLE_GCODE);
         expectOkResponse(res);
         expect(res.body.fileName).toBe(name);
-        expect(uploadedFilenames.has(name)).toBe(true);
+        expect(uploadedFilenames.has(`/${name}`)).toBe(true);
       }
     });
 

@@ -26,6 +26,13 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
   // Last Klipper print state per printer, to close a job once when the print ends
   private klipperStates = new Map<number, string>();
 
+  // The printers report their state several times per second. Marking the job started (a database query and a
+  // thumbnail read from disk) and saving its progress happen only on a change, or once a minute to catch up with
+  // anything else that changed the job meanwhile.
+  private static readonly REMARK_MS = 60_000;
+  private startedMarks = new Map<number, { file: string; at: number }>();
+  private progressMarks = new Map<number, { value: number; at: number }>();
+
   constructor(
     private readonly eventEmitter2: EventEmitter2,
     loggerFactory: ILoggerFactory,
@@ -124,6 +131,29 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
     }
   }
 
+  private shouldMarkStarted(printerId: number, file: string): boolean {
+    const now = Date.now();
+    const last = this.startedMarks.get(printerId);
+    if (last && last.file === file && now - last.at < PrinterEventsCache.REMARK_MS) return false;
+    this.startedMarks.set(printerId, { file, at: now });
+    return true;
+  }
+
+  private shouldMarkProgress(printerId: number, progress: number): boolean {
+    const now = Date.now();
+    const value = Math.round(progress);
+    const last = this.progressMarks.get(printerId);
+    if (last && last.value === value && now - last.at < PrinterEventsCache.REMARK_MS) return false;
+    this.progressMarks.set(printerId, { value, at: now });
+    return true;
+  }
+
+  /** The print ended or the printer is not printing: the next print is marked right away. */
+  private forgetMarks(printerId: number) {
+    this.startedMarks.delete(printerId);
+    this.progressMarks.delete(printerId);
+  }
+
   private async onOctoPrintSocketMessage(e: OctoPrintEventDto) {
     const printerId = e.printerId;
     if ((e.event as string) === "event" && (e.payload as any)?.type) {
@@ -147,7 +177,8 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
       // While cancelling (or finishing, or on error) OctoPrint still reports printing: starting a job then would
       // create a new job on every message, each one failed right away below
       const ending = flags?.cancelling || flags?.finishing || flags?.error;
-      if (flags?.printing && !ending && filePath) {
+      if (!flags?.printing || ending) this.forgetMarks(printerId);
+      if (flags?.printing && !ending && filePath && this.shouldMarkStarted(printerId, filePath)) {
         const printerName = await this.getPrinterName(printerId);
         const job = await this.printJobService.markStarted(printerId, filePath, printerName);
 
@@ -177,7 +208,7 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
           });
         }
       }
-      if (typeof completion === "number" && filePath) {
+      if (typeof completion === "number" && filePath && this.shouldMarkProgress(printerId, completion)) {
         await this.printJobService.markProgress(printerId, filePath, completion);
       }
       if ((flags?.finishing || flags?.error || flags?.cancelling) && filePath) {
@@ -202,6 +233,7 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
   private async onOctoPrintPrintEvent(printerId: number, event: { type: string; payload?: any }) {
     const filePath = event.payload?.path ?? event.payload?.name;
     if (!filePath) return;
+    if (["PrintDone", "PrintCancelled", "PrintFailed"].includes(event.type)) this.forgetMarks(printerId);
 
     if (event.type === "PrintDone") {
       const job = await this.printJobService.markFinished(printerId, filePath);
@@ -235,7 +267,8 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
       const previousState = this.klipperStates.get(printerId);
       if (state) this.klipperStates.set(printerId, state);
       const stateChanged = previousState !== state;
-      if (state === "printing" && filename) {
+      if (state && state !== "printing") this.forgetMarks(printerId);
+      if (state === "printing" && filename && this.shouldMarkStarted(printerId, filename)) {
         const printerName = await this.getPrinterName(printerId);
         const job = await this.printJobService.markStarted(printerId, filename, printerName);
 
@@ -248,7 +281,7 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
           await this.printJobService.triggerFileAnalysis(job.id);
         }
       }
-      if (typeof progress === "number" && filename) {
+      if (typeof progress === "number" && filename && this.shouldMarkProgress(printerId, progress * 100)) {
         await this.printJobService.markProgress(printerId, filename, Math.round(progress * 100));
       }
       if (["complete", "cancelled", "error"].includes(state) && filename && stateChanged) {
@@ -273,7 +306,8 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
       const state = payload?.state;
       const filename = payload?.job?.file?.path ?? payload?.job?.file?.display;
       const completion = payload?.progress?.completion;
-      if (state === "Printing" && filename) {
+      if (state && state !== "Printing") this.forgetMarks(printerId);
+      if (state === "Printing" && filename && this.shouldMarkStarted(printerId, filename)) {
         const printerName = await this.getPrinterName(printerId);
         const job = await this.printJobService.markStarted(printerId, filename, printerName);
 
@@ -287,7 +321,7 @@ export class PrinterEventsCache extends KeyDiffCache<PrinterEventsCacheDto> {
           await this.printJobService.triggerFileAnalysis(job.id);
         }
       }
-      if (typeof completion === "number" && filename) {
+      if (typeof completion === "number" && filename && this.shouldMarkProgress(printerId, completion)) {
         await this.printJobService.markProgress(printerId, filename, completion);
       }
       // PrusaLink states: "Printing", "Finished", "Stopped", "Error", "Operational", "Ready"

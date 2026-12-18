@@ -10,7 +10,7 @@ import { TypeormService } from "@/services/typeorm/typeorm.service";
 import { z, ZodError } from "zod";
 import { IPrinterService } from "@/services/interfaces/printer.service.interface";
 import { createPrinterSchema } from "@/services/validators/printer-service.validation";
-import { OctoprintType, BambuType } from "@/services/printer-api.interface";
+import { OctoprintType, BambuType, MoonrakerType } from "@/services/printer-api.interface";
 import { SettingsStore } from "@/state/settings.store";
 
 let printerService: IPrinterService;
@@ -173,6 +173,28 @@ describe(PrinterSocketStore.name, () => {
     expect(newAdapter).toBeDefined();
     expect(newAdapter?.printerType).toBe(BambuType);
     expect(newAdapter).not.toBe(initialAdapter); // Different adapter instance
+  });
+
+  it("should give an edited Moonraker printer a new adapter that connects again", async () => {
+    await settingsStore.setExperimentalMoonrakerSupport(true);
+    const printerEntity = await printerService.create({
+      ...validNewPrinterState,
+      printerType: MoonrakerType,
+      name: "TestPrinter_MoonrakerEdit",
+    });
+    const initialAdapter = printerSocketStore.getPrinterSocket(printerEntity.id);
+    expect(initialAdapter?.printerType).toBe(MoonrakerType);
+
+    await printerService.update(printerEntity.id, {
+      ...validNewPrinterState,
+      printerType: MoonrakerType,
+      name: "TestPrinter_MoonrakerEdit renamed",
+    });
+
+    // The old adapter's late close event cannot leave the new one closed for good
+    const newAdapter = printerSocketStore.getPrinterSocket(printerEntity.id);
+    expect(newAdapter).not.toBe(initialAdapter);
+    expect(newAdapter?.needsSetup()).toBe(true);
   });
 
   it("should properly dispose of old adapter resources when printer type changes", async () => {

@@ -13,7 +13,7 @@ import { PrinterCache } from "@/state/printer.cache";
 import { OctoprintWebsocketAdapter } from "@/services/octoprint/octoprint-websocket.adapter";
 import { LoggerService } from "@/handlers/logger";
 import type { ILoggerFactory } from "@/handlers/logger-factory";
-import { OctoprintType } from "@/services/printer-api.interface";
+import { MoonrakerType, OctoprintType } from "@/services/printer-api.interface";
 import type { IWebsocketAdapter } from "@/services/websocket-adapter.interface";
 import type { PrinterDto } from "@/services/interfaces/printer.dto";
 import { SocketState } from "@/shared/dtos/socket-state.type";
@@ -160,9 +160,17 @@ export class PrinterSocketStore {
     // Create a new socket if it doesn't exist, or if printer type changed
     if (foundAdapter) {
       // Check if printer type changed - if so, we need a new adapter
-      if (foundAdapter.printerType === printer.printerType) {
+      if (foundAdapter.printerType === printer.printerType && printer.printerType !== MoonrakerType) {
         foundAdapter.close();
         this.logger.log(`Closing printer socket for update`);
+      } else if (foundAdapter.printerType === printer.printerType) {
+        // Moonraker: the close event of the old connection arrives after the reset below and left the adapter
+        // "closed by the server" for good (the printer stayed silent until a restart). A new adapter does not care.
+        this.logger.log(`Replacing printer socket adapter for update`);
+        foundAdapter.disallowEmittingEvents();
+        foundAdapter.close();
+        foundAdapter = this.socketFactory.createInstance(printer.printerType);
+        this.printerSocketAdaptersById.set(id, foundAdapter);
       } else {
         this.logger.log(
           `Printer type changed from ${foundAdapter.printerType} to ${printer.printerType}. Creating new socket adapter`,

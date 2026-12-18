@@ -113,4 +113,44 @@ describe(PrinterEventsCache.name, () => {
 
     expect(printJobService.markStarted).not.toHaveBeenCalled();
   });
+  it("marks a Klipper print started and its progress only on a change, not on every message", async () => {
+    for (let i = 0; i < 20; i++) {
+      await klipper("printing", 0.5);
+    }
+    await klipper("printing", 0.51);
+
+    expect(printJobService.markStarted).toHaveBeenCalledTimes(1);
+    expect(printJobService.markProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks the same file again once it was printed and printed again", async () => {
+    await klipper("printing", 0.9);
+    await klipper("complete", 1);
+    await klipper("printing", 0.01);
+
+    expect(printJobService.markStarted).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks an OctoPrint print started only once while it prints", async () => {
+    for (let i = 0; i < 10; i++) {
+      await current({ printing: true });
+    }
+
+    expect(printJobService.markStarted).toHaveBeenCalledTimes(1);
+    expect(printJobService.markProgress).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks the print started again after a minute, to catch up", async () => {
+    vi.useFakeTimers();
+    try {
+      await klipper("printing", 0.5);
+      vi.advanceTimersByTime(61_000);
+      await klipper("printing", 0.5);
+
+      expect(printJobService.markStarted).toHaveBeenCalledTimes(2);
+      expect(printJobService.markProgress).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -217,6 +217,51 @@ export class FileStorageController {
   }
 
   /**
+   * Analyze a file without storing it: returns the slicer metadata (printer model, material,
+   * print time, filament) and the thumbnail count, then deletes the uploaded copy.
+   * Useful to index G-code kept elsewhere (a NAS, a slicer output folder) or to quote a file.
+   * POST /api/file-storage/analyze
+   */
+  @POST()
+  @route("/analyze")
+  async analyzeWithoutStoring(req: Request, res: Response) {
+    const acceptedExtensions = [".gcode", ".3mf", ".bgcode"];
+    const files = await this.multerService.multerLoadFileAsync(req, res, acceptedExtensions, true);
+
+    if (!files?.length) {
+      throw new BadRequestException("No file uploaded");
+    }
+
+    if (files.length > 1) {
+      for (const extra of files) {
+        if (existsSync(extra.path)) unlinkSync(extra.path);
+      }
+      throw new BadRequestException("Only 1 file can be analyzed at a time");
+    }
+
+    const file = files[0];
+    const tempPathWithExt = file.path + extname(file.originalname);
+
+    try {
+      copyFileSync(file.path, tempPathWithExt);
+      this.logger.log(`Analyzing ${file.originalname} without storing it`);
+      const { metadata, thumbnails } = await this.fileAnalysisService.analyzeFile(tempPathWithExt);
+      metadata.fileName = file.originalname;
+
+      res.send({
+        fileName: file.originalname,
+        fileSize: file.size,
+        metadata,
+        thumbnailCount: thumbnails.length,
+      });
+    } finally {
+      for (const path of [tempPathWithExt, file.path]) {
+        if (existsSync(path)) unlinkSync(path);
+      }
+    }
+  }
+
+  /**
    * Upload a file to storage and analyze it
    * POST /api/file-storage/upload
    */
